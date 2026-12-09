@@ -8,6 +8,7 @@ from .models import (
     ConsentRecord,
     Education,
     EmploymentHistory,
+    HOD,
     HRNote,
     Interview,
     JobDescription,
@@ -16,6 +17,7 @@ from .models import (
     ScreeningResult,
 )
 
+admin.site.register(HOD)
 admin.site.register(CandidateSource)
 admin.site.register(Candidate)
 admin.site.register(Resume)

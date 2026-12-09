@@ -261,3 +261,48 @@ class DiamondTalentSystemTests(APITestCase):
         self.assertEqual(ok_res.data["status"], "received")
         self.assertNotIn("ai_screening_score", ok_res.data)
         self.assertTrue(Candidate.objects.filter(candidate_code=ok_res.data["candidate_code"]).exists())
+
+    def test_hod_master_and_manual_designation_assignment(self):
+        self._auth_as(self.admin)
+
+        # Create HOD in HOD Master
+        hod_res = self.client.post(
+            "/api/candidates/hods/",
+            {
+                "name": "Rajesh Kulkarni",
+                "designation": "Head - Production",
+                "department": "Production",
+                "reporting_manager": "Vikram Shah",
+                "email": "rajesh.kulkarni@example.com",
+                "phone": "98220 41107",
+                "is_active": True,
+            },
+            format="json",
+        )
+        self.assertEqual(hod_res.status_code, status.HTTP_201_CREATED)
+        hod_id = hod_res.data["id"]
+
+        # Create candidate and assign manual designation + HOD
+        cand = ingest_and_screen_resume(
+            filename="hod_cand.pdf",
+            content_bytes=_build_pdf("ROHAN DESAI\nSurat\nrohan@example.com\nEXPERIENCE\nDiamond Polisher | Kiran Gems\n2021 - Present"),
+            source_type="MANUAL_UPLOAD",
+            uploaded_by=self.admin,
+        )
+        assign_res = self.client.post(
+            f"/api/candidates/list/{cand.id}/assign_hr_fields/",
+            {"manual_designation": "Senior Galaxy Planner", "assigned_hod": hod_id},
+            format="json",
+        )
+        self.assertEqual(assign_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(assign_res.data["manual_designation"], "Senior Galaxy Planner")
+        self.assertEqual(assign_res.data["assigned_hod_name"], "Rajesh Kulkarni")
+        self.assertEqual(assign_res.data["assigned_hod_department"], "Production")
+        self.assertEqual(assign_res.data["assigned_hod_reporting_manager"], "Vikram Shah")
+
+        # Verify HOD Master counts and candidate filter by HOD
+        hod_list = self.client.get("/api/candidates/hods/").data
+        items = hod_list.get("results", hod_list)
+        self.assertEqual(items[0]["total_candidates"], 1)
+        filtered = self.client.get(f"/api/candidates/list/?hod={hod_id}").data
+        self.assertEqual(filtered["count"], 1)

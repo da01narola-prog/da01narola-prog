@@ -17,6 +17,21 @@ export interface User {
   organization_name?: string;
 }
 
+export interface HODItem {
+  id: number;
+  name: string;
+  designation: string;
+  department: string;
+  reporting_manager: string;
+  email: string;
+  phone: string;
+  is_active: boolean;
+  open_count: number;
+  in_progress_count: number;
+  hired_count: number;
+  total_candidates: number;
+}
+
 export interface CandidateListItem {
   id: number;
   candidate_code: string;
@@ -26,6 +41,12 @@ export interface CandidateListItem {
   location: string;
   current_company: string;
   current_designation: string;
+  manual_designation: string;
+  assigned_hod: number | null;
+  assigned_hod_name?: string;
+  assigned_hod_designation?: string;
+  assigned_hod_department?: string;
+  assigned_hod_reporting_manager?: string;
   total_experience_years: number;
   diamond_experience_years: number;
   jewellery_experience_years: number;

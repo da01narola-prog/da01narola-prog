@@ -8,6 +8,7 @@ from .models import (
     ConsentRecord,
     Education,
     EmploymentHistory,
+    HOD,
     HRNote,
     Interview,
     JobDescription,
@@ -127,10 +128,40 @@ class HRNoteSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "candidate", "author", "created_at"]
 
 
+class HODSerializer(serializers.ModelSerializer):
+    open_count = serializers.IntegerField(read_only=True, default=0)
+    in_progress_count = serializers.IntegerField(read_only=True, default=0)
+    hired_count = serializers.IntegerField(read_only=True, default=0)
+    total_candidates = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = HOD
+        fields = [
+            "id",
+            "name",
+            "designation",
+            "department",
+            "reporting_manager",
+            "email",
+            "phone",
+            "is_active",
+            "open_count",
+            "in_progress_count",
+            "hired_count",
+            "total_candidates",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+
 class InterviewSerializer(serializers.ModelSerializer):
     candidate_name = serializers.CharField(source="candidate.full_name", read_only=True)
     candidate_code = serializers.CharField(source="candidate.candidate_code", read_only=True)
     interviewer_name = serializers.CharField(source="interviewer.username", read_only=True)
+    hod_name = serializers.CharField(source="hod.name", read_only=True)
+    hod_department = serializers.CharField(source="hod.department", read_only=True)
+    hod_reporting_manager = serializers.CharField(source="hod.reporting_manager", read_only=True)
 
     class Meta:
         model = Interview
@@ -141,6 +172,10 @@ class InterviewSerializer(serializers.ModelSerializer):
             "candidate_code",
             "interviewer",
             "interviewer_name",
+            "hod",
+            "hod_name",
+            "hod_department",
+            "hod_reporting_manager",
             "stage",
             "scheduled_at",
             "mode",
@@ -161,6 +196,10 @@ class CandidateListSerializer(serializers.ModelSerializer):
     source_name = serializers.CharField(source="source.name", read_only=True)
     source_type = serializers.CharField(source="source.source_type", read_only=True)
     effective_classification = serializers.CharField(read_only=True)
+    assigned_hod_name = serializers.CharField(source="assigned_hod.name", read_only=True)
+    assigned_hod_designation = serializers.CharField(source="assigned_hod.designation", read_only=True)
+    assigned_hod_department = serializers.CharField(source="assigned_hod.department", read_only=True)
+    assigned_hod_reporting_manager = serializers.CharField(source="assigned_hod.reporting_manager", read_only=True)
     skills_list = serializers.SerializerMethodField()
     certifications_list = serializers.SerializerMethodField()
     primary_resume_id = serializers.SerializerMethodField()
@@ -177,6 +216,12 @@ class CandidateListSerializer(serializers.ModelSerializer):
             "location",
             "current_company",
             "current_designation",
+            "manual_designation",
+            "assigned_hod",
+            "assigned_hod_name",
+            "assigned_hod_designation",
+            "assigned_hod_department",
+            "assigned_hod_reporting_manager",
             "total_experience_years",
             "diamond_experience_years",
             "jewellery_experience_years",

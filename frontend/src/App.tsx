@@ -8,6 +8,7 @@ import { CandidateProfilePage } from "./pages/CandidateProfilePage";
 import { CandidatesPage } from "./pages/CandidatesPage";
 import { ComparePage } from "./pages/ComparePage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { HODMasterPage } from "./pages/HODMasterPage";
 import { JobMatchingPage } from "./pages/JobMatchingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { PipelinePage } from "./pages/PipelinePage";
@@ -39,6 +40,7 @@ export function App() {
             <Route path="/compare" element={<ProtectedRoute><ComparePage /></ProtectedRoute>} />
             <Route path="/job-matching" element={<ProtectedRoute><JobMatchingPage /></ProtectedRoute>} />
             <Route path="/pipeline" element={<ProtectedRoute><PipelinePage /></ProtectedRoute>} />
+            <Route path="/hod-master" element={<ProtectedRoute><HODMasterPage /></ProtectedRoute>} />
             <Route path="/analytics" element={<ProtectedRoute><AnalyticsPage /></ProtectedRoute>} />
             <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
           </Routes>

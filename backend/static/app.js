@@ -6,7 +6,8 @@ const state = {
   routeArg: null,
   dark: localStorage.getItem("dti_theme") === "dark",
   selectedIds: [],
-  filters: { search: "", classification: "", source_type: "", min_score: "", min_diamond_exp: "", min_jewellery_exp: "", skill: "", certification: "", location: "", company: "", ordering: "-ai_screening_score" },
+  filters: { search: "", classification: "", source_type: "", min_score: "", min_diamond_exp: "", min_jewellery_exp: "", skill: "", certification: "", location: "", company: "", hod: "", ordering: "-ai_screening_score" },
+  hodFilters: { search: "", department: "", activeOnly: false },
   notifications: [],
   showNotifs: false,
   statusBanner: "",
@@ -165,6 +166,7 @@ const NAV = [
   ["candidates_shortlisted", "Shortlisted"],
   ["job_matching", "Job Matching"],
   ["pipeline", "Interview Pipeline"],
+  ["hod_master", "HOD Master"],
   ["analytics", "Analytics"],
   ["settings", "Settings"],
 ];
@@ -324,16 +326,22 @@ async function loadCandidatesView(preset) {
   if (state.filters.location) p.set("location", state.filters.location);
   if (state.filters.company) p.set("company", state.filters.company);
   if (state.filters.min_score) p.set("min_score", state.filters.min_score);
+  if (state.filters.hod) p.set("hod", state.filters.hod);
 
-  const res = await api(`/candidates/list/?${p.toString()}`);
+  const [res, hodRes] = await Promise.all([
+    api(`/candidates/list/?${p.toString()}`),
+    api("/candidates/hods/?page_size=200").catch(() => ({ results: [] })),
+  ]);
   const rows = res.results || [];
+  const hods = (hodRes.results || hodRes || []).filter((h) => h.is_active);
   const titles = { all: "All Candidates", diamond: "Diamond Industry Candidates", jewellery: "Jewellery Industry Candidates", both: "Both Industries", shortlisted: "Shortlisted Candidates" };
+  const activeHodFilter = state.filters.hod ? (hodRes.results || hodRes || []).find((h) => String(h.id) === String(state.filters.hod)) : null;
 
   renderShell(`
     <div class="flex-between mb-4">
       <div>
         <h1 style="font-size:22px;font-weight:800;">${titles[preset]} (${res.count})</h1>
-        <p class="muted">Filter, compare, bulk-update, or export to Excel</p>
+        <p class="muted">${activeHodFilter ? `Filtered by HOD: ${esc(activeHodFilter.name)} (${esc(activeHodFilter.department)})` : "Filter, write manual designation, assign HOD interviewer, or export to Excel"}</p>
       </div>
       <div style="display:flex;gap:8px;">
         ${state.selectedIds.length >= 2 ? `<button class="btn btn-gold" onclick="navTo('compare', '${state.selectedIds.join(",")}')">Compare Selected (${state.selectedIds.length})</button>` : ""}
@@ -373,6 +381,7 @@ async function loadCandidatesView(preset) {
         <thead>
           <tr>
             <th></th><th>ID</th><th>Candidate</th><th>Contact</th><th>Role & Company</th>
+            <th>Manual Designation</th><th>HOD / Interviewer (Dept & Mgr)</th>
             <th>Exp (Tot/Dia/Jew)</th><th>Skills</th><th>Classification</th>
             <th>AI Score</th><th>Source</th><th>Status</th><th>Resume</th>
           </tr>
@@ -385,6 +394,16 @@ async function loadCandidatesView(preset) {
               <td><a href="javascript:void(0)" onclick="navTo('profile', ${c.id})" style="font-weight:700;color:var(--text);">${esc(c.full_name)}</a><div class="muted">${esc(c.location)}</div></td>
               <td>${esc(c.phone)}<div class="muted">${esc(c.email)}</div></td>
               <td><strong>${esc(c.current_designation)}</strong><div class="muted">${esc(c.current_company)}</div></td>
+              <td>
+                <input class="input" style="min-width:145px;padding:6px 8px;font-size:12px;" value="${esc(c.manual_designation || "")}" placeholder="Write designation..." onchange="saveCandidateHrField(${c.id}, {manual_designation: this.value})" />
+              </td>
+              <td>
+                <select class="select" style="min-width:190px;padding:6px 8px;font-size:12px;" onchange="saveCandidateHrField(${c.id}, {assigned_hod: this.value ? Number(this.value) : null})">
+                  <option value="">-- Select HOD --</option>
+                  ${hods.map((h) => `<option value="${h.id}" ${c.assigned_hod === h.id ? "selected" : ""}>${esc(h.name)} — ${esc(h.department)}${h.reporting_manager ? ` (Mgr: ${esc(h.reporting_manager)})` : ""}</option>`).join("")}
+                </select>
+                ${c.assigned_hod_name ? `<div class="muted" style="margin-top:3px;">${esc(c.assigned_hod_department)}${c.assigned_hod_reporting_manager ? ` · Mgr: ${esc(c.assigned_hod_reporting_manager)}` : ""}</div>` : ""}
+              </td>
               <td>${c.total_experience_years}y / <span style="color:var(--sky)">${c.diamond_experience_years}y</span> / <span style="color:var(--gold)">${c.jewellery_experience_years}y</span></td>
               <td>${(c.skills_list || []).slice(0, 4).map((s) => `<span class="badge">${esc(s)}</span>`).join(" ")}</td>
               <td><span class="badge badge-${c.effective_classification}">${CLS_LABELS[c.effective_classification] || c.effective_classification}</span></td>
@@ -414,8 +433,22 @@ window.toggleSelect = (id) => {
   render();
 };
 
+window.saveCandidateHrField = async (candId, payload) => {
+  try {
+    await api(`/candidates/list/${candId}/assign_hr_fields/`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    state.statusBanner = "Saved Designation / HOD Interviewer assignment.";
+    render();
+  } catch (err) {
+    state.statusBanner = `Error saving assignment: ${err.message}`;
+    render();
+  }
+};
+
 window.applyPreset = (p) => {
-  state.filters.min_diamond_exp = ""; state.filters.min_jewellery_exp = ""; state.filters.skill = ""; state.filters.certification = "";
+  state.filters.min_diamond_exp = ""; state.filters.min_jewellery_exp = ""; state.filters.skill = ""; state.filters.certification = ""; state.filters.hod = "";
   if (p === "dia2") state.filters.min_diamond_exp = "2";
   if (p === "jew3") state.filters.min_jewellery_exp = "3";
   if (p === "gia") state.filters.certification = "GIA";
@@ -527,7 +560,11 @@ async function loadInboxView() {
 }
 
 async function loadProfileView(id) {
-  const c = await api(`/candidates/list/${id}/`);
+  const [c, hodRes] = await Promise.all([
+    api(`/candidates/list/${id}/`),
+    api("/candidates/hods/?page_size=200").catch(() => ({ results: [] })),
+  ]);
+  const hods = (hodRes.results || hodRes || []).filter((h) => h.is_active);
   const sr = c.screening_results[0];
   const resObj = c.resumes.find((r) => r.is_primary) || c.resumes[0];
 
@@ -538,7 +575,8 @@ async function loadProfileView(id) {
         <span class="badge badge-${c.effective_classification}">${CLS_LABELS[c.effective_classification]}</span>
         <span class="badge">${c.ai_screening_score}/100 (${Math.round(c.screening_confidence)}% conf)</span>
         <h1 style="font-size:22px;font-weight:800;margin-top:8px;">${esc(c.full_name)}</h1>
-        <p class="muted">${esc(c.current_designation)} at ${esc(c.current_company)} · ${esc(c.location)} · ${esc(c.phone)} · ${esc(c.email)}</p>
+        <p class="muted">${esc(c.manual_designation || c.current_designation)} at ${esc(c.current_company)} · ${esc(c.location)} · ${esc(c.phone)} · ${esc(c.email)}</p>
+        ${c.assigned_hod_name ? `<p class="muted" style="margin-top:4px;"><strong>Interviewer / HOD:</strong> ${esc(c.assigned_hod_name)} (${esc(c.assigned_hod_department)}${c.assigned_hod_reporting_manager ? ` · Reporting Mgr: ${esc(c.assigned_hod_reporting_manager)}` : ""})</p>` : ""}
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <select id="p-status" class="select" style="width:auto;">
@@ -548,6 +586,21 @@ async function loadProfileView(id) {
         ${resObj ? `<button class="btn btn-gold" onclick="downloadProtected('${resObj.download_url}', '${esc(resObj.original_filename)}')">⬇ Download Resume</button>` : ""}
         <button id="p-delete" class="btn btn-danger">Delete</button>
       </div>
+    </div>
+
+    <div class="card mb-4" style="display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end;">
+      <div>
+        <label class="kpi-label">Manual Designation (HR Entry)</label>
+        <input id="p-manual-desig" class="input mt-2" value="${esc(c.manual_designation || "")}" placeholder="Write designation manually (e.g. Senior Diamond Assorter)..." />
+      </div>
+      <div>
+        <label class="kpi-label">Assigned HOD / Interviewer (Department & Reporting Manager)</label>
+        <select id="p-hod" class="select mt-2">
+          <option value="">-- Select HOD from HOD Master --</option>
+          ${hods.map((h) => `<option value="${h.id}" ${c.assigned_hod === h.id ? "selected" : ""}>${esc(h.name)} — ${esc(h.department)}${h.reporting_manager ? ` (Mgr: ${esc(h.reporting_manager)})` : ""}</option>`).join("")}
+        </select>
+      </div>
+      <button id="p-save-hr" class="btn btn-primary">Save Designation & HOD</button>
     </div>
 
     <div class="grid-2 mb-4">
@@ -600,6 +653,18 @@ async function loadProfileView(id) {
       .then((r) => r.blob())
       .then((b) => { const f = document.getElementById("pdf-frame"); if (f) f.src = URL.createObjectURL(b); });
   }
+  document.getElementById("p-save-hr").onclick = async () => {
+    const hodVal = document.getElementById("p-hod").value;
+    await api(`/candidates/list/${id}/assign_hr_fields/`, {
+      method: "POST",
+      body: JSON.stringify({
+        manual_designation: document.getElementById("p-manual-desig").value,
+        assigned_hod: hodVal ? Number(hodVal) : null,
+      }),
+    });
+    state.statusBanner = "Updated Manual Designation and HOD Interviewer.";
+    loadProfileView(id);
+  };
   document.getElementById("p-status").onchange = async (e) => {
     await api(`/candidates/list/${id}/update_status/`, { method: "POST", body: JSON.stringify({ hr_status: e.target.value }) });
     loadProfileView(id);
@@ -731,6 +796,182 @@ async function loadPipelineView() {
     </div>`);
 }
 
+async function loadHodMasterView() {
+  const allRes = await api("/candidates/hods/?page_size=200");
+  const allHods = allRes.results || allRes || [];
+  const departments = [...new Set(allHods.map((h) => h.department).filter(Boolean))].sort();
+
+  const filtered = allHods.filter((h) => {
+    const q = (state.hodFilters.search || "").toLowerCase();
+    const matchSearch = !q || h.name.toLowerCase().includes(q) || (h.designation || "").toLowerCase().includes(q) || (h.reporting_manager || "").toLowerCase().includes(q) || (h.email || "").toLowerCase().includes(q);
+    const matchDept = !state.hodFilters.department || h.department === state.hodFilters.department;
+    const matchActive = !state.hodFilters.activeOnly || h.is_active;
+    return matchSearch && matchDept && matchActive;
+  });
+
+  renderShell(`
+    <div class="flex-between mb-4">
+      <div style="display:flex;align-items:baseline;gap:10px;">
+        <h1 style="font-size:24px;font-weight:800;">HOD master</h1>
+        <span style="font-size:18px;font-weight:600;color:var(--text-muted);">${allHods.length}</span>
+      </div>
+      <button id="add-hod-btn" class="btn btn-primary">+ Add HOD</button>
+    </div>
+
+    <div class="card mb-4" style="display:grid;grid-template-columns:1fr 220px auto;gap:12px;align-items:center;">
+      <input id="hod-search" class="input" value="${esc(state.hodFilters.search)}" placeholder="Filter by HOD name..." />
+      <select id="hod-dept" class="select">
+        <option value="">All departments</option>
+        ${departments.map((d) => `<option value="${esc(d)}" ${state.hodFilters.department === d ? "selected" : ""}>${esc(d)}</option>`).join("")}
+      </select>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;">
+        <input id="hod-active-only" type="checkbox" ${state.hodFilters.activeOnly ? "checked" : ""} /> Active only
+      </label>
+    </div>
+
+    <div class="card table-wrap" style="padding:0;">
+      <table>
+        <thead>
+          <tr>
+            <th>HOD</th>
+            <th>Department</th>
+            <th>Contact</th>
+            <th>Open</th>
+            <th>In progress</th>
+            <th>Hired</th>
+            <th>Status</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          ${filtered.map((h) => `
+            <tr>
+              <td>
+                <strong>${esc(h.name)}</strong>
+                <div class="muted">${esc(h.designation || "—")}${h.reporting_manager ? ` · Mgr: ${esc(h.reporting_manager)}` : ""}</div>
+              </td>
+              <td>${esc(h.department)}</td>
+              <td>
+                <div>${esc(h.email || "—")}</div>
+                <div class="muted">${esc(h.phone || "")}</div>
+              </td>
+              <td><strong>${h.open_count ?? 0}</strong></td>
+              <td><strong>${h.in_progress_count ?? 0}</strong></td>
+              <td><strong>${h.hired_count ?? 0}</strong></td>
+              <td><span class="badge ${h.is_active ? "badge-C_BOTH" : "badge-F_NON_RELEVANT"}">${h.is_active ? "Active" : "Inactive"}</span></td>
+              <td style="text-align:right;white-space:nowrap;">
+                <button class="btn" onclick="openHodCandidates(${h.id})">Candidates (${h.total_candidates ?? 0})</button>
+                <button class="btn" style="margin-left:6px;" onclick="openHodModal(${h.id})">Edit</button>
+              </td>
+            </tr>`).join("") || `<tr><td colspan="8" style="text-align:center;padding:28px;" class="muted">No HODs added yet. Click "+ Add HOD" to create your first department head / reporting manager.</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+
+    <div id="hod-modal" style="display:none;position:fixed;inset:0;background:rgba(10,17,32,0.55);z-index:60;align-items:center;justify-content:center;padding:16px;">
+      <div class="card" style="width:100%;max-width:480px;padding:24px;">
+        <div class="flex-between mb-3">
+          <h3 id="hod-modal-title" style="font-size:17px;font-weight:800;">Add HOD</h3>
+          <button class="btn" onclick="closeHodModal()">✕</button>
+        </div>
+        <form id="hod-form">
+          <input type="hidden" id="hm-id" />
+          <label class="kpi-label">HOD Name *</label>
+          <input id="hm-name" class="input mt-2 mb-3" placeholder="e.g. Rajesh Kulkarni" required />
+          <label class="kpi-label">Title / Designation</label>
+          <input id="hm-desig" class="input mt-2 mb-3" placeholder="e.g. Head - Production / CFO" />
+          <label class="kpi-label">Department *</label>
+          <input id="hm-dept" class="input mt-2 mb-3" placeholder="e.g. Diamond Grading, Production, Jewellery CAD" required />
+          <label class="kpi-label">Reporting Manager (Takes Interview)</label>
+          <input id="hm-mgr" class="input mt-2 mb-3" placeholder="e.g. Vikram Shah / Same as HOD" />
+          <div class="grid-2" style="gap:10px;">
+            <div>
+              <label class="kpi-label">Email</label>
+              <input id="hm-email" type="email" class="input mt-2 mb-3" placeholder="hod@company.com" />
+            </div>
+            <div>
+              <label class="kpi-label">Phone</label>
+              <input id="hm-phone" class="input mt-2 mb-3" placeholder="98220 41107" />
+            </div>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;margin-bottom:16px;font-size:12.5px;">
+            <input id="hm-active" type="checkbox" checked /> Active (available for interview assignment)
+          </label>
+          <div class="flex-between">
+            <button type="button" id="hm-delete-btn" class="btn btn-danger" style="display:none;">Delete HOD</button>
+            <div style="display:flex;gap:8px;margin-left:auto;">
+              <button type="button" class="btn" onclick="closeHodModal()">Cancel</button>
+              <button type="submit" class="btn btn-primary">Save HOD</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>`);
+
+  window._allHodsCache = allHods;
+  document.getElementById("add-hod-btn").onclick = () => window.openHodModal(null);
+  document.getElementById("hod-search").oninput = (e) => { state.hodFilters.search = e.target.value; loadHodMasterView(); };
+  document.getElementById("hod-dept").onchange = (e) => { state.hodFilters.department = e.target.value; loadHodMasterView(); };
+  document.getElementById("hod-active-only").onchange = (e) => { state.hodFilters.activeOnly = e.target.checked; loadHodMasterView(); };
+
+  document.getElementById("hod-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const hid = document.getElementById("hm-id").value;
+    const payload = {
+      name: document.getElementById("hm-name").value.trim(),
+      designation: document.getElementById("hm-desig").value.trim(),
+      department: document.getElementById("hm-dept").value.trim(),
+      reporting_manager: document.getElementById("hm-mgr").value.trim(),
+      email: document.getElementById("hm-email").value.trim(),
+      phone: document.getElementById("hm-phone").value.trim(),
+      is_active: document.getElementById("hm-active").checked,
+    };
+    if (hid) {
+      await api(`/candidates/hods/${hid}/`, { method: "PATCH", body: JSON.stringify(payload) });
+      state.statusBanner = `Updated HOD: ${payload.name}`;
+    } else {
+      await api("/candidates/hods/", { method: "POST", body: JSON.stringify(payload) });
+      state.statusBanner = `Created HOD: ${payload.name}`;
+    }
+    window.closeHodModal();
+    loadHodMasterView();
+  };
+
+  document.getElementById("hm-delete-btn").onclick = async () => {
+    const hid = document.getElementById("hm-id").value;
+    if (!hid || !confirm("Delete this HOD from HOD Master?")) return;
+    await api(`/candidates/hods/${hid}/`, { method: "DELETE" });
+    window.closeHodModal();
+    loadHodMasterView();
+  };
+}
+
+window.openHodModal = (hid) => {
+  const modal = document.getElementById("hod-modal");
+  const item = hid ? (window._allHodsCache || []).find((x) => x.id === hid) : null;
+  document.getElementById("hod-modal-title").textContent = item ? `Edit HOD — ${item.name}` : "Add HOD";
+  document.getElementById("hm-id").value = item ? item.id : "";
+  document.getElementById("hm-name").value = item ? item.name : "";
+  document.getElementById("hm-desig").value = item ? (item.designation || "") : "";
+  document.getElementById("hm-dept").value = item ? (item.department || "") : "";
+  document.getElementById("hm-mgr").value = item ? (item.reporting_manager || "") : "";
+  document.getElementById("hm-email").value = item ? (item.email || "") : "";
+  document.getElementById("hm-phone").value = item ? (item.phone || "") : "";
+  document.getElementById("hm-active").checked = item ? !!item.is_active : true;
+  document.getElementById("hm-delete-btn").style.display = item ? "inline-flex" : "none";
+  modal.style.display = "flex";
+};
+
+window.closeHodModal = () => {
+  const modal = document.getElementById("hod-modal");
+  if (modal) modal.style.display = "none";
+};
+
+window.openHodCandidates = (hid) => {
+  state.filters.hod = String(hid);
+  navTo("candidates_all");
+};
+
 async function loadSettingsView() {
   const [skRes, cfg, st] = await Promise.all([
     api("/taxonomy/skills/?page_size=200"),
@@ -801,6 +1042,7 @@ async function render() {
       case "compare": return await loadCompareView(state.routeArg);
       case "job_matching": return await loadJobMatchingView();
       case "pipeline": return await loadPipelineView();
+      case "hod_master": return await loadHodMasterView();
       case "analytics": return await loadDashboardView();
       case "settings": return await loadSettingsView();
       default: return await loadDashboardView();

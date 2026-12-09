@@ -2,22 +2,26 @@ import React from "react";
 import { useNavigate } from "react-router-dom";
 import { Download, Eye, GitCompare } from "lucide-react";
 import { apiDownload } from "../api/client";
-import { CandidateListItem } from "../types";
+import { CandidateListItem, HODItem } from "../types";
 import { ClassificationBadge } from "./ClassificationBadge";
 import { ScoreBadge } from "./ScoreBadge";
 
 interface CandidateTableProps {
   candidates: CandidateListItem[];
+  hods?: HODItem[];
   selectedIds: number[];
   onToggleSelect: (id: number) => void;
   onCompareSelected: () => void;
+  onAssignHrField?: (candId: number, payload: { manual_designation?: string; assigned_hod?: number | null }) => void;
 }
 
 export const CandidateTable: React.FC<CandidateTableProps> = ({
   candidates,
+  hods = [],
   selectedIds,
   onToggleSelect,
   onCompareSelected,
+  onAssignHrField,
 }) => {
   const navigate = useNavigate();
 
@@ -46,14 +50,15 @@ export const CandidateTable: React.FC<CandidateTableProps> = ({
               <th className="p-3">ID</th>
               <th className="p-3">Candidate</th>
               <th className="p-3">Contact</th>
-              <th className="p-3">Current Role & Company</th>
+              <th className="p-3">Role & Company</th>
+              <th className="p-3">Manual Designation</th>
+              <th className="p-3">HOD / Interviewer</th>
               <th className="p-3">Exp (Tot / Dia / Jew)</th>
               <th className="p-3">Skills</th>
               <th className="p-3">Classification</th>
               <th className="p-3">AI Score</th>
               <th className="p-3">Source</th>
               <th className="p-3">Status</th>
-              <th className="p-3">Received</th>
               <th className="p-3 text-right">Actions</th>
             </tr>
           </thead>
@@ -86,12 +91,48 @@ export const CandidateTable: React.FC<CandidateTableProps> = ({
                   <div className="font-medium text-slate-800 dark:text-slate-200">{c.current_designation || "—"}</div>
                   <div className="text-[11px] text-slate-500">{c.current_company || "—"}</div>
                 </td>
+                <td className="p-3">
+                  <input
+                    defaultValue={c.manual_designation || ""}
+                    placeholder="Write designation..."
+                    onBlur={(e) => {
+                      if (e.target.value !== (c.manual_designation || "") && onAssignHrField) {
+                        onAssignHrField(c.id, { manual_designation: e.target.value });
+                      }
+                    }}
+                    className="w-36 px-2 py-1 rounded border border-slate-200 dark:border-navy-700 bg-slate-50 dark:bg-navy-800 text-xs"
+                  />
+                </td>
+                <td className="p-3">
+                  <select
+                    value={c.assigned_hod || ""}
+                    onChange={(e) =>
+                      onAssignHrField &&
+                      onAssignHrField(c.id, { assigned_hod: e.target.value ? Number(e.target.value) : null })
+                    }
+                    className="w-48 px-2 py-1 rounded border border-slate-200 dark:border-navy-700 bg-slate-50 dark:bg-navy-800 text-xs"
+                  >
+                    <option value="">-- Select HOD --</option>
+                    {hods.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.name} — {h.department}
+                        {h.reporting_manager ? ` (Mgr: ${h.reporting_manager})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  {c.assigned_hod_name && (
+                    <div className="text-[10px] text-slate-500 mt-0.5">
+                      {c.assigned_hod_department}
+                      {c.assigned_hod_reporting_manager ? ` · Mgr: ${c.assigned_hod_reporting_manager}` : ""}
+                    </div>
+                  )}
+                </td>
                 <td className="p-3 font-medium">
                   {c.total_experience_years}y /{" "}
                   <span className="text-sky-600 dark:text-sky-400">{c.diamond_experience_years}y</span> /{" "}
                   <span className="text-gold-600 dark:text-gold-400">{c.jewellery_experience_years}y</span>
                 </td>
-                <td className="p-3 max-w-[200px]">
+                <td className="p-3 max-w-[180px]">
                   <div className="flex flex-wrap gap-1">
                     {c.skills_list.slice(0, 4).map((sk) => (
                       <span
@@ -101,9 +142,6 @@ export const CandidateTable: React.FC<CandidateTableProps> = ({
                         {sk}
                       </span>
                     ))}
-                    {c.skills_list.length > 4 && (
-                      <span className="text-[10px] text-slate-400">+{c.skills_list.length - 4}</span>
-                    )}
                   </div>
                 </td>
                 <td className="p-3">
@@ -117,9 +155,6 @@ export const CandidateTable: React.FC<CandidateTableProps> = ({
                   <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-navy-800 text-[11px] font-medium">
                     {c.hr_status}
                   </span>
-                </td>
-                <td className="p-3 text-[11px] text-slate-500">
-                  {new Date(c.created_at).toLocaleDateString()}
                 </td>
                 <td className="p-3 text-right">
                   <div className="inline-flex items-center gap-1.5">
@@ -150,7 +185,7 @@ export const CandidateTable: React.FC<CandidateTableProps> = ({
             ))}
             {candidates.length === 0 && (
               <tr>
-                <td colSpan={13} className="p-8 text-center text-slate-500">
+                <td colSpan={14} className="p-8 text-center text-slate-500">
                   No candidates match the selected filters.
                 </td>
               </tr>

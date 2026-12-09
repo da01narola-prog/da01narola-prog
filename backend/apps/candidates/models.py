@@ -20,6 +20,35 @@ class CandidateSource(models.Model):
         return self.name
 
 
+class HOD(models.Model):
+    organization = models.ForeignKey(
+        "accounts.Organization",
+        on_delete=models.CASCADE,
+        related_name="hods",
+        null=True,
+        blank=True,
+    )
+    name = models.CharField(max_length=150, db_index=True)
+    designation = models.CharField(max_length=150, blank=True, help_text="e.g. Head - Production, CFO")
+    department = models.CharField(max_length=120, db_index=True)
+    reporting_manager = models.CharField(
+        max_length=150, blank=True, help_text="Reporting manager conducting/overseeing interviews"
+    )
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=40, blank=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "HOD"
+        verbose_name_plural = "HOD Master"
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.department})"
+
+
 class Candidate(models.Model):
     class Classification(models.TextChoices):
         A_DIAMOND = "A_DIAMOND", "A - Diamond Industry Experience"
@@ -55,6 +84,10 @@ class Candidate(models.Model):
     location = models.CharField(max_length=150, blank=True, db_index=True)
     current_company = models.CharField(max_length=255, blank=True, db_index=True)
     current_designation = models.CharField(max_length=255, blank=True, db_index=True)
+    manual_designation = models.CharField(max_length=255, blank=True, db_index=True)
+    assigned_hod = models.ForeignKey(
+        HOD, on_delete=models.SET_NULL, null=True, blank=True, related_name="candidates"
+    )
 
     total_experience_years = models.FloatField(default=0.0)
     diamond_experience_years = models.FloatField(default=0.0)
@@ -244,6 +277,9 @@ class Interview(models.Model):
     candidate = models.ForeignKey(Candidate, on_delete=models.CASCADE, related_name="interviews")
     interviewer = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True
+    )
+    hod = models.ForeignKey(
+        HOD, on_delete=models.SET_NULL, null=True, blank=True, related_name="interviews"
     )
     stage = models.CharField(max_length=30, choices=Stage.choices, default=Stage.HR_SCREEN)
     scheduled_at = models.DateTimeField()

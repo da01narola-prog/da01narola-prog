@@ -4,6 +4,7 @@ from .views import (
     AuditLogListView,
     CandidateViewSet,
     DashboardAnalyticsView,
+    HODViewSet,
     InterviewViewSet,
     JobDescriptionViewSet,
     NotificationListView,
@@ -13,6 +14,7 @@ from .views import (
 
 router = DefaultRouter()
 router.register("list", CandidateViewSet, basename="candidate")
+router.register("hods", HODViewSet, basename="hod")
 router.register("interviews", InterviewViewSet, basename="interview")
 router.register("jobs", JobDescriptionViewSet, basename="job-description")
 

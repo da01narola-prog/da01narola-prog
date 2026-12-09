@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { FileSpreadsheet, Search } from "lucide-react";
 import { apiDownload, apiFetch } from "../api/client";
 import { CandidateTable } from "../components/CandidateTable";
-import { CandidateListItem } from "../types";
+import { CandidateListItem, HODItem } from "../types";
 
 interface CandidatesPageProps {
   presetMode?: "ALL" | "DIAMOND" | "JEWELLERY" | "BOTH" | "SHORTLISTED";
@@ -14,6 +14,7 @@ export const CandidatesPage: React.FC<CandidatesPageProps> = ({ presetMode = "AL
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [candidates, setCandidates] = useState<CandidateListItem[]>([]);
+  const [hods, setHods] = useState<HODItem[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -46,15 +47,30 @@ export const CandidatesPage: React.FC<CandidatesPageProps> = ({ presetMode = "AL
     if (locationFilter) p.set("location", locationFilter);
     if (companyFilter) p.set("company", companyFilter);
     if (minScore) p.set("min_score", minScore);
+    const hodParam = searchParams.get("hod");
+    if (hodParam) p.set("hod", hodParam);
     return p.toString();
   };
 
   const loadCandidates = async () => {
-    const res = await apiFetch<{ count: number; results: CandidateListItem[] }>(
-      `/candidates/list/?${buildQueryString()}`
-    );
+    const [res, hodRes] = await Promise.all([
+      apiFetch<{ count: number; results: CandidateListItem[] }>(`/candidates/list/?${buildQueryString()}`),
+      apiFetch<any>("/candidates/hods/?page_size=200").catch(() => ({ results: [] })),
+    ]);
     setCandidates(res.results);
     setTotalCount(res.count);
+    setHods((hodRes.results || hodRes || []).filter((h: HODItem) => h.is_active));
+  };
+
+  const handleAssignHrField = async (
+    candId: number,
+    payload: { manual_designation?: string; assigned_hod?: number | null }
+  ) => {
+    await apiFetch(`/candidates/list/${candId}/assign_hr_fields/`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    loadCandidates();
   };
 
   useEffect(() => {
@@ -201,9 +217,11 @@ export const CandidatesPage: React.FC<CandidatesPageProps> = ({ presetMode = "AL
 
       <CandidateTable
         candidates={candidates}
+        hods={hods}
         selectedIds={selectedIds}
         onToggleSelect={toggleSelect}
         onCompareSelected={() => navigate(`/compare?ids=${selectedIds.join(",")}`)}
+        onAssignHrField={handleAssignHrField}
       />
 
       {/* Pagination */}

@@ -24,6 +24,7 @@ from apps.screening.pipeline import ingest_and_screen_resume, rescreen_existing_
 from .models import (
     AuditLog,
     Candidate,
+    HOD,
     HRNote,
     Interview,
     JobDescription,
@@ -34,6 +35,7 @@ from .serializers import (
     AuditLogSerializer,
     CandidateDetailSerializer,
     CandidateListSerializer,
+    HODSerializer,
     HRNoteSerializer,
     InterviewSerializer,
     JobDescriptionSerializer,
@@ -61,12 +63,14 @@ class CandidateFilterSet(df_filters.FilterSet):
     source_type = df_filters.CharFilter(field_name="source__source_type", lookup_expr="iexact")
     classification = df_filters.CharFilter(method="filter_effective_classification")
     hr_status = df_filters.CharFilter(field_name="hr_status", lookup_expr="iexact")
+    hod = df_filters.NumberFilter(field_name="assigned_hod_id")
 
     class Meta:
         model = Candidate
         fields = [
             "classification",
             "hr_status",
+            "hod",
             "min_diamond_exp",
             "min_jewellery_exp",
             "min_total_exp",
@@ -137,7 +141,7 @@ class CandidateViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         return (
             Candidate.objects.filter(is_deleted=False)
-            .select_related("source", "organization")
+            .select_related("source", "organization", "assigned_hod")
             .prefetch_related("skills", "certifications", "resumes")
             .distinct()
         )
@@ -224,6 +228,42 @@ class CandidateViewSet(viewsets.ModelViewSet):
             details={"from": old_status, "to": new_status},
         )
         return Response({"id": cand.id, "hr_status": cand.hr_status})
+
+    @action(detail=True, methods=["post"])
+    def assign_hr_fields(self, request, pk=None):
+        """Updates manual_designation and/or assigned_hod (interviewer / department / reporting manager)."""
+        cand = self.get_object()
+        updated_fields = ["updated_at"]
+        details = {}
+
+        if "manual_designation" in request.data:
+            cand.manual_designation = (request.data.get("manual_designation") or "").strip()[:255]
+            updated_fields.append("manual_designation")
+            details["manual_designation"] = cand.manual_designation
+
+        if "assigned_hod" in request.data:
+            hod_id = request.data.get("assigned_hod")
+            if hod_id in (None, "", 0, "0"):
+                cand.assigned_hod = None
+            else:
+                hod_obj = HOD.objects.filter(id=hod_id).first()
+                if not hod_obj:
+                    return Response({"detail": "Selected HOD not found."}, status=status.HTTP_404_NOT_FOUND)
+                cand.assigned_hod = hod_obj
+            updated_fields.append("assigned_hod")
+            details["assigned_hod"] = cand.assigned_hod.name if cand.assigned_hod else None
+
+        cand.save(update_fields=updated_fields)
+        AuditLog.objects.create(
+            organization=cand.organization,
+            actor=request.user,
+            action="HR_ASSIGNMENT_UPDATED",
+            target_type="Candidate",
+            target_id=str(cand.id),
+            ip_address=_client_ip(request),
+            details=details,
+        )
+        return Response(CandidateListSerializer(cand).data)
 
     @action(detail=False, methods=["post"])
     def bulk_action(self, request):
@@ -334,7 +374,11 @@ class CandidateViewSet(viewsets.ModelViewSet):
             "Email",
             "Location",
             "Current Company",
-            "Designation",
+            "Designation (AI)",
+            "Manual Designation",
+            "Assigned HOD",
+            "Department",
+            "Reporting Manager",
             "Total Exp (Yrs)",
             "Diamond Exp (Yrs)",
             "Jewellery Exp (Yrs)",
@@ -366,6 +410,10 @@ class CandidateViewSet(viewsets.ModelViewSet):
                     c.location,
                     c.current_company,
                     c.current_designation,
+                    c.manual_designation,
+                    c.assigned_hod.name if c.assigned_hod else "",
+                    c.assigned_hod.department if c.assigned_hod else "",
+                    c.assigned_hod.reporting_manager if c.assigned_hod else "",
                     c.total_experience_years,
                     c.diamond_experience_years,
                     c.jewellery_experience_years,
@@ -608,8 +656,61 @@ class DashboardAnalyticsView(APIView):
         )
 
 
+class HODViewSet(viewsets.ModelViewSet):
+    serializer_class = HODSerializer
+    permission_classes = [IsRecruiterOrAbove]
+    filter_backends = [df_filters.DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ["name", "designation", "department", "reporting_manager", "email", "phone"]
+    ordering_fields = ["name", "department", "created_at"]
+
+    def get_queryset(self):
+        qs = HOD.objects.annotate(
+            open_count=Count(
+                "candidates",
+                filter=Q(
+                    candidates__is_deleted=False,
+                    candidates__hr_status__in=["NEW", "PENDING_PROCESSING", "SCREENED"],
+                ),
+                distinct=True,
+            ),
+            in_progress_count=Count(
+                "candidates",
+                filter=Q(
+                    candidates__is_deleted=False,
+                    candidates__hr_status__in=[
+                        "UNDER_REVIEW",
+                        "SHORTLISTED",
+                        "INTERVIEW_SCHEDULED",
+                        "OFFERED",
+                    ],
+                ),
+                distinct=True,
+            ),
+            hired_count=Count(
+                "candidates",
+                filter=Q(candidates__is_deleted=False, candidates__hr_status="HIRED"),
+                distinct=True,
+            ),
+            total_candidates=Count(
+                "candidates",
+                filter=Q(candidates__is_deleted=False),
+                distinct=True,
+            ),
+        )
+        dept = self.request.query_params.get("department", "").strip()
+        if dept:
+            qs = qs.filter(department__iexact=dept)
+        active_only = self.request.query_params.get("active_only", "").lower()
+        if active_only in ("true", "1", "yes"):
+            qs = qs.filter(is_active=True)
+        return qs.order_by("name")
+
+    def perform_create(self, serializer):
+        serializer.save(organization=getattr(self.request.user, "organization", None))
+
+
 class InterviewViewSet(viewsets.ModelViewSet):
-    queryset = Interview.objects.select_related("candidate", "interviewer").all()
+    queryset = Interview.objects.select_related("candidate", "interviewer", "hod").all()
     serializer_class = InterviewSerializer
     permission_classes = [IsRecruiterOrAbove]
     filterset_fields = ["candidate", "stage", "status"]

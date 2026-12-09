@@ -32,6 +32,7 @@ const NAV_ITEMS = [
   { to: "/candidates/shortlisted", label: "Shortlisted", icon: CheckCircle2 },
   { to: "/job-matching", label: "Job Matching", icon: Briefcase },
   { to: "/pipeline", label: "Interview Pipeline", icon: GitBranch },
+  { to: "/hod-master", label: "HOD Master", icon: Users },
   { to: "/analytics", label: "Analytics", icon: BarChart3 },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
