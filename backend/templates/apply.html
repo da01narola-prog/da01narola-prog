@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Submit Your Resume — Diamond Talent Intelligence</title>
+  <style>
+    :root { --navy: #0f172a; --gold: #c9a227; --gold-light: #e5c158; --bg: #f8fafc; --border: #e2e8f0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(180deg, #0f172a 0%, #1e293b 240px, var(--bg) 240px);
+      color: var(--navy);
+      min-height: 100vh;
+      padding: 28px 16px;
+    }
+    .container { max-width: 540px; margin: 0 auto; }
+    .header { color: #fff; text-align: center; margin-bottom: 24px; }
+    .diamond-badge {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 48px; height: 48px; border-radius: 12px;
+      background: linear-gradient(135deg, var(--gold-light), var(--gold));
+      color: var(--navy); font-weight: 800; font-size: 22px; margin-bottom: 10px;
+      box-shadow: 0 10px 25px rgba(201,162,39,0.35);
+    }
+    .header h1 { font-size: 22px; font-weight: 800; letter-spacing: 0.02em; }
+    .header p { font-size: 13px; color: #cbd5e1; margin-top: 6px; }
+    .card {
+      background: #fff; border: 1px solid var(--border); border-radius: 16px;
+      padding: 24px; box-shadow: 0 15px 35px rgba(15,23,42,0.08);
+    }
+    label { display: block; font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 6px; margin-top: 14px; }
+    .input {
+      width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px;
+      font-size: 14px; background: #f8fafc; color: var(--navy);
+    }
+    .input:focus { outline: 2px solid var(--gold); border-color: transparent; background: #fff; }
+    .dropzone {
+      margin-top: 6px; border: 2px dashed #cbd5e1; border-radius: 12px;
+      padding: 20px; text-align: center; background: #f8fafc; cursor: pointer;
+    }
+    .dropzone:hover { border-color: var(--gold); background: #fffbeb; }
+    .consent-row { display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; font-size: 12px; color: #475569; }
+    .btn {
+      width: 100%; margin-top: 20px; padding: 12px 16px; border: none; border-radius: 10px;
+      background: var(--navy); color: #fff; font-size: 14px; font-weight: 700; cursor: pointer;
+    }
+    .btn:hover { background: #1e293b; }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .alert { margin-top: 14px; padding: 12px; border-radius: 10px; font-size: 13px; }
+    .alert-err { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+    .success-box { text-align: center; padding: 16px 8px; }
+    .ref-pill {
+      display: inline-block; margin: 12px 0; padding: 8px 16px; border-radius: 999px;
+      background: #fef3c7; color: #92400e; font-family: monospace; font-size: 15px; font-weight: 700;
+    }
+    .footer { text-align: center; font-size: 11px; color: #64748b; margin-top: 18px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="diamond-badge">◆</div>
+      <h1>DIAMOND &amp; JEWELLERY CAREERS</h1>
+      <p>Submit your resume directly to our HR Recruitment Team</p>
+    </div>
+
+    <div class="card" id="form-card">
+      <form id="apply-form">
+        <label for="full_name">Full Name</label>
+        <input id="full_name" class="input" type="text" placeholder="e.g. Siddharth Zaveri" required />
+
+        <label for="phone">WhatsApp / Mobile Number</label>
+        <input id="phone" class="input" type="tel" placeholder="e.g. +91 98200 12345" required />
+
+        <label for="email">Email Address</label>
+        <input id="email" class="input" type="email" placeholder="e.g. name@example.com" />
+
+        <label for="target_role">Position / Department Applying For (Optional)</label>
+        <input id="target_role" class="input" type="text" placeholder="e.g. Diamond Grader, CAD Designer, Retail Sales" />
+
+        <label for="resume_file">Upload Resume (PDF, DOCX, TXT, or Photo — max 10 MB)</label>
+        <div class="dropzone" onclick="document.getElementById('resume_file').click()">
+          <div id="file-label" style="font-weight:600;color:#334155;">Tap to select your Resume file</div>
+          <div style="font-size:11px;color:#64748b;margin-top:4px;">Supported: .pdf, .docx, .doc, .txt, .png, .jpg</div>
+          <input id="resume_file" type="file" accept=".pdf,.docx,.doc,.txt,.png,.jpg,.jpeg" style="display:none;" required />
+        </div>
+
+        <label class="consent-row">
+          <input id="consent" type="checkbox" style="margin-top:2px;" required />
+          <span>I consent to my resume and contact details being processed securely by the HR recruitment team for job opportunities.</span>
+        </label>
+
+        <div id="err-box" class="alert alert-err" style="display:none;"></div>
+
+        <button id="submit-btn" class="btn" type="submit">Submit Resume to HR</button>
+      </form>
+    </div>
+
+    <div class="footer">Secured by Diamond Talent Intelligence • Private HR Portal</div>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById("resume_file");
+    const fileLabel = document.getElementById("file-label");
+    fileInput.onchange = () => {
+      fileLabel.textContent = fileInput.files[0] ? fileInput.files[0].name : "Tap to select your Resume file";
+    };
+
+    document.getElementById("apply-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById("err-box");
+      const btn = document.getElementById("submit-btn");
+      errBox.style.display = "none";
+
+      if (!fileInput.files[0]) {
+        errBox.textContent = "Please choose a resume file to upload.";
+        errBox.style.display = "block";
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = "Uploading securely...";
+
+      try {
+        const fd = new FormData();
+        fd.append("file", fileInput.files[0]);
+        fd.append("full_name", document.getElementById("full_name").value);
+        fd.append("phone", document.getElementById("phone").value);
+        fd.append("email", document.getElementById("email").value);
+        fd.append("target_role", document.getElementById("target_role").value);
+        fd.append("consent", document.getElementById("consent").checked ? "true" : "false");
+
+        const res = await fetch("/api/candidates/public-apply/", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Submission failed");
+
+        document.getElementById("form-card").innerHTML = `
+          <div class="success-box">
+            <div style="font-size:34px;color:#059669;margin-bottom:8px;">✓</div>
+            <h2 style="font-size:20px;font-weight:800;">Application Received</h2>
+            <p style="font-size:13px;color:#475569;margin-top:8px;">${data.message}</p>
+            <div class="ref-pill">Ref: ${data.candidate_code}</div>
+            <p style="font-size:12px;color:#64748b;">Keep this reference ID for your HR follow-up.</p>
+          </div>`;
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = "block";
+        btn.disabled = false;
+        btn.textContent = "Submit Resume to HR";
+      }
+    };
+  </script>
+</body>
+</html>
