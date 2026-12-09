@@ -103,9 +103,17 @@ def _make_pdf_bytes(text: str) -> bytes:
 
 
 class Command(BaseCommand):
-    help = "Seeds initial organization, RBAC users, diamond/jewellery taxonomy, scoring config, and demo candidates."
+    help = "Seeds initial organization, RBAC users, diamond/jewellery taxonomy, scoring config, and optional demo candidates."
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--no-demo-candidates",
+            action="store_true",
+            help="Only seed organization, users, taxonomy, and scoring config without sample candidates/JDs.",
+        )
 
     def handle(self, *args, **options):
+        skip_demo = options.get("no_demo_candidates", False)
         org, _ = Organization.objects.get_or_create(
             slug="diamond-talent-hq",
             defaults={
@@ -189,7 +197,7 @@ class Command(BaseCommand):
         )
 
         # Sample Job Descriptions
-        if not JobDescription.objects.exists():
+        if not skip_demo and not JobDescription.objects.exists():
             jds = [
                 (
                     "Senior Diamond Grader & Assorter",
@@ -216,7 +224,7 @@ class Command(BaseCommand):
                 )
 
         # Sample Candidates (only if DB has none yet)
-        if Candidate.objects.count() == 0:
+        if not skip_demo and Candidate.objects.count() == 0:
             for item in DEMO_RESUMES:
                 pdf_bytes = _make_pdf_bytes(item["text"])
                 cand = ingest_and_screen_resume(
