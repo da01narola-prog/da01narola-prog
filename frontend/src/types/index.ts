@@ -66,7 +66,26 @@ export interface CandidateListItem {
   certifications_list: string[];
   primary_resume_id: number | null;
   primary_resume_filename: string | null;
+  qualification?: string;
+  qualification_display?: string;
+  candidate_type?: string;
+  candidate_type_display?: string;
+  current_ctc?: string;
+  expected_ctc?: string;
+  notice_period?: string;
+  shortlisted_at?: string | null;
+  interview_scheduled_at?: string | null;
+  interview_rating?: number | null;
+  interview_decision?: string;
+  interview_remark?: string;
+  hr_round_at?: string | null;
+  hr_round_by?: string;
+  hr_round_decision?: string;
+  offer_ctc?: string;
+  joining_date_text?: string;
+  hr_round_notes?: string;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface CandidateDetail extends CandidateListItem {
@@ -169,6 +188,11 @@ export interface CandidateDetail extends CandidateListItem {
     is_mock: boolean;
     received_at: string;
   }>;
+  history?: Array<{
+    timestamp: string;
+    text: string;
+    action: string;
+  }>;
 }
 
 export interface DashboardData {
@@ -183,6 +207,11 @@ export interface DashboardData {
     non_relevant_candidates: number;
     shortlisted_candidates: number;
     pending_processing: number;
+    average_ai_score?: number;
+    hired_candidates?: number;
+    interview_scheduled_candidates?: number;
+    whatsapp_intake_count?: number;
+    portal_intake_count?: number;
   };
   charts: {
     industry_distribution: Array<{ name: string; code: string; value: number }>;

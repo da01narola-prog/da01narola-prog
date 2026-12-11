@@ -5,7 +5,8 @@ Shared by Manual Upload API, Re-Screening API, and Official WhatsApp Business We
 
 import logging
 from datetime import timedelta
-from typing import Optional
+from pathlib import Path
+from typing import Any, Dict, Optional
 
 from django.conf import settings
 from django.db import transaction
@@ -49,6 +50,57 @@ def _get_or_create_source(source_type: str) -> CandidateSource:
         source_type=source_type, defaults={"name": name, "description": desc}
     )
     return src
+
+
+def _replace_candidate_extracted_relations(candidate: Candidate, analysis: Dict[str, Any]) -> None:
+    """Rebuilds structured child records (employment, education, skills, certifications) from analysis."""
+    candidate.employment_history.all().delete()
+    candidate.education.all().delete()
+    candidate.skills.all().delete()
+    candidate.certifications.all().delete()
+
+    for job in analysis.get("employment_history", []):
+        EmploymentHistory.objects.create(
+            candidate=candidate,
+            company_name=job.get("company_name", "")[:255],
+            designation=job.get("designation", "")[:255],
+            start_date_text=job.get("start_date_text", "")[:60],
+            end_date_text=job.get("end_date_text", "")[:60],
+            duration_months=int(job.get("duration_months") or 0),
+            is_current=bool(job.get("is_current")),
+            industry_type=job.get("industry_type", "OTHER"),
+            responsibilities=job.get("responsibilities", ""),
+            verified_diamond_context=bool(job.get("verified_diamond_context")),
+            verified_jewellery_context=bool(job.get("verified_jewellery_context")),
+        )
+
+    for edu in analysis.get("education", []):
+        Education.objects.create(
+            candidate=candidate,
+            institution=edu.get("institution", "")[:255],
+            degree=edu.get("degree", "")[:200],
+            field_of_study=edu.get("field_of_study", "")[:200],
+            graduation_year=edu.get("graduation_year", "")[:20],
+        )
+
+    for sk in analysis.get("skills", []):
+        CandidateSkill.objects.create(
+            candidate=candidate,
+            taxonomy_skill_id=sk.get("taxonomy_id"),
+            skill_name=sk.get("skill_name", "")[:120],
+            category=sk.get("category", "GENERAL")[:20],
+            evidence_snippet=sk.get("evidence_snippet", ""),
+        )
+
+    for cert in analysis.get("certifications", []):
+        Certification.objects.create(
+            candidate=candidate,
+            name=cert.get("name", "")[:255],
+            issuing_body=cert.get("issuing_body", "")[:150],
+            year=cert.get("year", "")[:20],
+            credential_id=cert.get("credential_id", "")[:120],
+            is_industry_recognized=bool(cert.get("is_industry_recognized", True)),
+        )
 
 
 @transaction.atomic
@@ -98,7 +150,7 @@ def ingest_and_screen_resume(
     candidate = Candidate.objects.create(
         organization=organization,
         full_name=full_name or "Unknown Candidate",
-        phone=phone,
+        phone=phone[:40],
         email=email,
         location=(cand_data.get("location") or "")[:150],
         current_company=(cand_data.get("current_company") or "")[:255],
@@ -133,53 +185,12 @@ def ingest_and_screen_resume(
         uploaded_by=uploaded_by,
     )
 
-    for job in analysis.get("employment_history", []):
-        EmploymentHistory.objects.create(
-            candidate=candidate,
-            company_name=job.get("company_name", "")[:255],
-            designation=job.get("designation", "")[:255],
-            start_date_text=job.get("start_date_text", "")[:60],
-            end_date_text=job.get("end_date_text", "")[:60],
-            duration_months=int(job.get("duration_months") or 0),
-            is_current=bool(job.get("is_current")),
-            industry_type=job.get("industry_type", "OTHER"),
-            responsibilities=job.get("responsibilities", ""),
-            verified_diamond_context=bool(job.get("verified_diamond_context")),
-            verified_jewellery_context=bool(job.get("verified_jewellery_context")),
-        )
-
-    for edu in analysis.get("education", []):
-        Education.objects.create(
-            candidate=candidate,
-            institution=edu.get("institution", "")[:255],
-            degree=edu.get("degree", "")[:200],
-            field_of_study=edu.get("field_of_study", "")[:200],
-            graduation_year=edu.get("graduation_year", "")[:20],
-        )
-
-    for sk in analysis.get("skills", []):
-        CandidateSkill.objects.create(
-            candidate=candidate,
-            taxonomy_skill_id=sk.get("taxonomy_id"),
-            skill_name=sk.get("skill_name", "")[:120],
-            category=sk.get("category", "GENERAL")[:20],
-            evidence_snippet=sk.get("evidence_snippet", ""),
-        )
-
-    for cert in analysis.get("certifications", []):
-        Certification.objects.create(
-            candidate=candidate,
-            name=cert.get("name", "")[:255],
-            issuing_body=cert.get("issuing_body", "")[:150],
-            year=cert.get("year", "")[:20],
-            credential_id=cert.get("credential_id", "")[:120],
-            is_industry_recognized=bool(cert.get("is_industry_recognized", True)),
-        )
+    _replace_candidate_extracted_relations(candidate, analysis)
 
     ScreeningResult.objects.create(
         candidate=candidate,
         resume=resume,
-        model_used=analysis.get("model_used", "diamond-deterministic-v1"),
+        model_used=analysis.get("model_used", "diamond-deterministic-v2"),
         analysis_mode=analysis.get("analysis_mode", "DETERMINISTIC_ENGINE"),
         total_score=total_score,
         diamond_score=float(scoring.get("diamond_score", 0.0)),
@@ -240,18 +251,49 @@ def ingest_and_screen_resume(
 
 @transaction.atomic
 def rescreen_existing_candidate(candidate: Candidate, actor=None) -> Candidate:
-    """Re-runs AI/deterministic screening on a candidate's primary resume using latest taxonomy & weights."""
+    """Re-runs text extraction and AI/deterministic screening on a candidate's primary resume."""
     resume = candidate.resumes.filter(is_primary=True).first() or candidate.resumes.first()
     if not resume:
         raise ValueError("Candidate has no attached resume to re-screen.")
+
+    prompt_inj_detected = False
+    prompt_inj_notes = ""
+    if resume.stored_path:
+        try:
+            abs_path = get_protected_resume_abs_path(resume.stored_path)
+            if abs_path.exists():
+                ext = Path(resume.original_filename or abs_path.name).suffix.lower() or abs_path.suffix.lower()
+                parsed = extract_resume_text(abs_path, ext)
+                resume.extracted_text = parsed.text
+                resume.extraction_method = parsed.method
+                resume.ocr_used = parsed.ocr_used
+                resume.page_count = parsed.page_count
+                resume.save(update_fields=["extracted_text", "extraction_method", "ocr_used", "page_count"])
+                prompt_inj_detected = parsed.prompt_injection_detected
+                prompt_inj_notes = parsed.prompt_injection_notes
+        except Exception as exc:
+            logger.warning("Re-extraction failed for resume %s, using stored text: %s", resume.id, exc)
 
     analysis = analyze_resume_text(resume.extracted_text)
     scoring = analysis.get("scoring", {})
     cand_data = analysis.get("candidate", {})
 
-    candidate.diamond_experience_years = float(cand_data.get("diamond_experience_years") or candidate.diamond_experience_years)
-    candidate.jewellery_experience_years = float(cand_data.get("jewellery_experience_years") or candidate.jewellery_experience_years)
-    candidate.total_experience_years = float(cand_data.get("total_experience_years") or candidate.total_experience_years)
+    extracted_name = (cand_data.get("full_name") or "").strip()
+    if extracted_name and extracted_name != "Unknown Candidate":
+        candidate.full_name = extracted_name
+    extracted_phone = (cand_data.get("phone") or "").strip()
+    if extracted_phone:
+        candidate.phone = extracted_phone[:40]
+    extracted_email = (cand_data.get("email") or "").strip()
+    if extracted_email:
+        candidate.email = extracted_email
+    candidate.location = (cand_data.get("location") or "")[:150]
+    candidate.current_company = (cand_data.get("current_company") or "")[:255]
+    candidate.current_designation = (cand_data.get("current_designation") or "")[:255]
+
+    candidate.diamond_experience_years = float(cand_data.get("diamond_experience_years") or 0.0)
+    candidate.jewellery_experience_years = float(cand_data.get("jewellery_experience_years") or 0.0)
+    candidate.total_experience_years = float(cand_data.get("total_experience_years") or 0.0)
     candidate.classification = scoring.get("classification", candidate.classification)
     candidate.classification_reason = scoring.get("classification_reason", "")
     candidate.ai_screening_score = float(scoring.get("total_score", 0.0))
@@ -261,10 +303,12 @@ def rescreen_existing_candidate(candidate: Candidate, actor=None) -> Candidate:
     candidate.hr_review_recommendation = scoring.get("hr_review_recommendation", "")
     candidate.save()
 
+    _replace_candidate_extracted_relations(candidate, analysis)
+
     ScreeningResult.objects.create(
         candidate=candidate,
         resume=resume,
-        model_used=analysis.get("model_used", "diamond-deterministic-v1"),
+        model_used=analysis.get("model_used", "diamond-deterministic-v2"),
         analysis_mode=analysis.get("analysis_mode", "DETERMINISTIC_ENGINE"),
         total_score=candidate.ai_screening_score,
         diamond_score=candidate.diamond_relevance_score,
@@ -280,6 +324,8 @@ def rescreen_existing_candidate(candidate: Candidate, actor=None) -> Candidate:
         missing_information=scoring.get("missing_information", []),
         extracted_summary=scoring.get("extracted_summary", ""),
         raw_structured_output=analysis,
+        prompt_injection_detected=prompt_inj_detected,
+        prompt_injection_notes=prompt_inj_notes,
         reviewed_by=actor,
         override_reason="Manual HR re-screen triggered",
     )

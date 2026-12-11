@@ -114,6 +114,24 @@ class Candidate(models.Model):
         CandidateSource, on_delete=models.SET_NULL, null=True, blank=True, related_name="candidates"
     )
 
+    # Recruitment & interview detail fields
+    qualification = models.CharField(max_length=200, blank=True)
+    candidate_type = models.CharField(max_length=60, blank=True)
+    current_ctc = models.CharField(max_length=80, blank=True)
+    expected_ctc = models.CharField(max_length=80, blank=True)
+    notice_period = models.CharField(max_length=80, blank=True)
+    shortlisted_at = models.DateTimeField(null=True, blank=True)
+    interview_scheduled_at = models.DateTimeField(null=True, blank=True)
+    interview_rating = models.PositiveSmallIntegerField(null=True, blank=True)
+    interview_decision = models.CharField(max_length=60, blank=True)
+    interview_remark = models.TextField(blank=True)
+    hr_round_at = models.DateTimeField(null=True, blank=True)
+    hr_round_by = models.CharField(max_length=150, blank=True)
+    hr_round_decision = models.CharField(max_length=60, blank=True)
+    offer_ctc = models.CharField(max_length=80, blank=True)
+    joining_date_text = models.CharField(max_length=80, blank=True)
+    hr_round_notes = models.TextField(blank=True)
+
     is_deleted = models.BooleanField(default=False, db_index=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)

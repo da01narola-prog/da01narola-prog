@@ -204,6 +204,8 @@ class CandidateListSerializer(serializers.ModelSerializer):
     certifications_list = serializers.SerializerMethodField()
     primary_resume_id = serializers.SerializerMethodField()
     primary_resume_filename = serializers.SerializerMethodField()
+    qualification_display = serializers.SerializerMethodField()
+    candidate_type_display = serializers.SerializerMethodField()
 
     class Meta:
         model = Candidate
@@ -237,6 +239,24 @@ class CandidateListSerializer(serializers.ModelSerializer):
             "hr_status",
             "source_name",
             "source_type",
+            "qualification",
+            "qualification_display",
+            "candidate_type",
+            "candidate_type_display",
+            "current_ctc",
+            "expected_ctc",
+            "notice_period",
+            "shortlisted_at",
+            "interview_scheduled_at",
+            "interview_rating",
+            "interview_decision",
+            "interview_remark",
+            "hr_round_at",
+            "hr_round_by",
+            "hr_round_decision",
+            "offer_ctc",
+            "joining_date_text",
+            "hr_round_notes",
             "skills_list",
             "certifications_list",
             "primary_resume_id",
@@ -246,7 +266,21 @@ class CandidateListSerializer(serializers.ModelSerializer):
         ]
 
     def get_skills_list(self, obj):
-        return [s.skill_name for s in obj.skills.all()[:12]]
+        return [s.skill_name for s in obj.skills.all()]
+
+    def get_qualification_display(self, obj):
+        if obj.qualification:
+            return obj.qualification
+        edu = obj.education.all()
+        if edu:
+            first = edu[0]
+            return " · ".join(x for x in [first.degree, first.field_of_study] if x) or first.institution
+        return ""
+
+    def get_candidate_type_display(self, obj):
+        if obj.candidate_type:
+            return obj.candidate_type
+        return "Fresher" if (obj.total_experience_years or 0) <= 0.5 else "Experienced"
 
     def get_certifications_list(self, obj):
         return [c.name for c in obj.certifications.all()]
@@ -275,6 +309,7 @@ class CandidateDetailSerializer(CandidateListSerializer):
     interviews = InterviewSerializer(many=True, read_only=True)
     consent_records = ConsentRecordSerializer(many=True, read_only=True)
     whatsapp_messages = serializers.SerializerMethodField()
+    history = serializers.SerializerMethodField()
 
     class Meta(CandidateListSerializer.Meta):
         fields = CandidateListSerializer.Meta.fields + [
@@ -288,7 +323,71 @@ class CandidateDetailSerializer(CandidateListSerializer):
             "interviews",
             "consent_records",
             "whatsapp_messages",
+            "history",
         ]
+
+    def get_history(self, obj):
+        items = []
+        logs = (
+            AuditLog.objects.filter(target_type="Candidate", target_id=str(obj.id))
+            .select_related("actor")
+            .order_by("-created_at")[:30]
+        )
+        for log in logs:
+            actor = log.actor.username if log.actor else "System"
+            d = log.details or {}
+            if log.action == "STATUS_UPDATED":
+                text = f"Status changed from {d.get('from', '—')} to {d.get('to', '—')} by {actor}"
+            elif log.action == "CANDIDATE_DETAILS_UPDATED":
+                changed = ", ".join(d.get("fields", [])) or "details"
+                text = f"Updated {changed} by {actor}"
+            elif log.action == "HR_ASSIGNMENT_UPDATED":
+                parts = []
+                if d.get("assigned_hod"):
+                    parts.append(f"HOD {d['assigned_hod']}")
+                if "manual_designation" in d:
+                    parts.append(f"Designation '{d['manual_designation']}'")
+                text = f"Assigned {' · '.join(parts) or 'HR fields'} by {actor}"
+            elif log.action == "CANDIDATE_REOPENED":
+                text = f"Candidate reopened by {actor}"
+            elif log.action == "CLASSIFICATION_OVERRIDDEN":
+                text = f"Classification set to {d.get('new_classification')} by {actor}"
+            else:
+                text = f"{log.action.replace('_', ' ').title()} by {actor}"
+            items.append({"timestamp": log.created_at, "text": text, "action": log.action})
+
+        if obj.hr_round_at:
+            hr_actor = obj.hr_round_by or "HR"
+            hr_dec = obj.hr_round_decision or obj.hr_status
+            items.append({
+                "timestamp": obj.hr_round_at,
+                "text": f"HR round by {hr_actor} · {hr_dec}",
+                "action": "HR_ROUND",
+            })
+        if obj.interview_scheduled_at:
+            hod_name = obj.assigned_hod.name if obj.assigned_hod else "Panel"
+            dec = obj.interview_decision or "Scheduled"
+            rating_txt = f" · {obj.interview_rating}/5" if obj.interview_rating else ""
+            items.append({
+                "timestamp": obj.interview_scheduled_at,
+                "text": f"Interview by {hod_name} · {dec}{rating_txt}",
+                "action": "INTERVIEW",
+            })
+        if obj.shortlisted_at:
+            dept = obj.assigned_hod.department if obj.assigned_hod else "Screening"
+            hod_txt = f" · HOD {obj.assigned_hod.name}" if obj.assigned_hod else ""
+            items.append({
+                "timestamp": obj.shortlisted_at,
+                "text": f"Shortlisted for {dept}{hod_txt}",
+                "action": "SHORTLISTED",
+            })
+        items.append({
+            "timestamp": obj.created_at,
+            "text": f"Received on portal via {obj.source.name if obj.source else 'Portal'}",
+            "action": "PORTAL_RECEIVED",
+        })
+        items.sort(key=lambda x: x["timestamp"], reverse=True)
+        return items
 
     def get_whatsapp_messages(self, obj):
         return [

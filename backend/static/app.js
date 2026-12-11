@@ -11,6 +11,11 @@ const state = {
   notifications: [],
   showNotifs: false,
   statusBanner: "",
+  editingNameId: null,
+  editingSkillsId: null,
+  drawerCandidateId: null,
+  drawerEditMode: false,
+  lastCandidatesPreset: "all",
 };
 
 if (state.dark) document.documentElement.classList.add("dark");
@@ -28,6 +33,46 @@ function esc(str) {
   return String(str ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+function fmtShortDate(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+}
+
+function fmtPortalDate(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+function fmtPortalTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
+}
+
+function fmtPortalDateTime(iso) {
+  if (!iso) return "—";
+  return `${fmtPortalDate(iso)}, ${fmtPortalTime(iso)}`;
+}
+
+function toLocalInputVal(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function renderStars(rating) {
+  const r = Math.max(0, Math.min(5, Number(rating) || 0));
+  if (!r) return "";
+  return `<span class="drawer-stars" title="${r}/5">${"★".repeat(r)}${"☆".repeat(5 - r)}</span>`;
+}
+
 async function api(path, opts = {}) {
   const headers = new Headers(opts.headers || {});
   if (state.token) headers.set("Authorization", `Bearer ${state.token}`);
@@ -42,7 +87,10 @@ async function api(path, opts = {}) {
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Error ${res.status}`);
+    const errList = Array.isArray(err.errors)
+      ? err.errors.map((x) => `${x.filename || "File"}: ${x.error || x}`).join("; ")
+      : "";
+    throw new Error(err.detail || err.error || errList || `Error ${res.status}`);
   }
   return res.json();
 }
@@ -67,37 +115,83 @@ function navTo(route, arg = null) {
   render();
 }
 
-/* ---------- SVG Charts (Zero-Dependency) ---------- */
+/* ---------- SVG Charts (Zero-Dependency & Enhanced) ---------- */
 function renderBarSvg(items, labelKey, valKey, color = "#c9a227") {
-  if (!items || !items.length) return `<p class="muted">No data</p>`;
+  if (!items || !items.length) return `<p class="muted">No data available</p>`;
+  const total = items.reduce((acc, i) => acc + (i[valKey] || 0), 0) || 1;
   const maxVal = Math.max(1, ...items.map((i) => i[valKey] || 0));
   return items
     .map((item) => {
-      const pct = Math.round(((item[valKey] || 0) / maxVal) * 100);
-      return `<div style="margin-bottom:8px;">
-        <div class="flex-between" style="font-size:11.5px;margin-bottom:3px;">
-          <span>${esc(item[labelKey])}</span><strong>${item[valKey]}</strong>
+      const val = item[valKey] || 0;
+      const pct = Math.round((val / maxVal) * 100);
+      const share = Math.round((val / total) * 100);
+      return `<div style="margin-bottom:10px;">
+        <div class="flex-between" style="font-size:12px;margin-bottom:4px;">
+          <span style="font-weight:600;">${esc(item[labelKey])}</span>
+          <span><strong>${val}</strong> <span class="muted">(${share}%)</span></span>
         </div>
-        <div style="height:8px;background:var(--surface-alt);border-radius:4px;overflow:hidden;">
-          <div style="height:100%;width:${pct}%;background:${color};border-radius:4px;"></div>
+        <div style="height:9px;background:var(--surface-alt);border-radius:999px;overflow:hidden;">
+          <div style="height:100%;width:${pct}%;background:linear-gradient(90deg, ${color}, ${color}cc);border-radius:999px;transition:width .35s ease;"></div>
         </div>
       </div>`;
     })
     .join("");
 }
 
+function renderDonutSvg(items) {
+  const palette = ["#0284c7", "#c9a227", "#059669", "#4f46e5", "#d97706", "#64748b"];
+  const total = (items || []).reduce((acc, i) => acc + (i.value || 0), 0);
+  if (!total) return `<p class="muted">No candidates in current filter</p>`;
+  const r = 46;
+  const c = 2 * Math.PI * r;
+  let offset = 0;
+  const circles = items
+    .map((item, idx) => {
+      const val = item.value || 0;
+      if (!val) return "";
+      const dash = (val / total) * c;
+      const col = palette[idx % palette.length];
+      const el = `<circle cx="60" cy="60" r="${r}" fill="transparent" stroke="${col}" stroke-width="16" stroke-dasharray="${dash} ${c - dash}" stroke-dashoffset="${-offset}" />`;
+      offset += dash;
+      return el;
+    })
+    .join("");
+  const legend = items
+    .map((item, idx) => {
+      const pct = Math.round(((item.value || 0) / total) * 100);
+      const col = palette[idx % palette.length];
+      return `<div class="flex-between" style="font-size:11.5px;padding:3px 0;">
+        <span style="display:flex;align-items:center;gap:6px;"><span style="width:9px;height:9px;border-radius:3px;background:${col};display:inline-block;"></span>${esc(item.name)}</span>
+        <span><strong>${item.value}</strong> <span class="muted">(${pct}%)</span></span>
+      </div>`;
+    })
+    .join("");
+  return `<div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;">
+    <svg width="120" height="120" viewBox="0 0 120 120" style="transform:rotate(-90deg);flex-shrink:0;">
+      <circle cx="60" cy="60" r="${r}" fill="transparent" stroke="var(--surface-alt)" stroke-width="16" />
+      ${circles}
+      <text x="60" y="60" text-anchor="middle" dominant-baseline="central" transform="rotate(90 60 60)" fill="var(--text)" font-size="18" font-weight="800">${total}</text>
+    </svg>
+    <div style="flex:1;min-width:170px;">${legend}</div>
+  </div>`;
+}
+
 function renderGroupedBarSvg(items) {
   return items
     .map((i) => {
       const max = Math.max(1, i.diamond, i.jewellery);
-      return `<div style="margin-bottom:10px;">
-        <div class="flex-between" style="font-size:11.5px;margin-bottom:3px;">
-          <span>${esc(i.segment)}</span>
-          <span>Diamond: <strong>${i.diamond}</strong> | Jewellery: <strong>${i.jewellery}</strong></span>
+      return `<div style="margin-bottom:12px;">
+        <div class="flex-between" style="font-size:12px;margin-bottom:4px;">
+          <span style="font-weight:600;">${esc(i.segment)}</span>
+          <span><span style="color:#0284c7;font-weight:700;">Diamond: ${i.diamond}</span> · <span style="color:#b48a14;font-weight:700;">Jewellery: ${i.jewellery}</span></span>
         </div>
-        <div style="display:flex;gap:4px;height:8px;">
-          <div style="width:${(i.diamond / Math.max(1, max)) * 50}%;background:#0284c7;border-radius:3px;"></div>
-          <div style="width:${(i.jewellery / Math.max(1, max)) * 50}%;background:#c9a227;border-radius:3px;"></div>
+        <div style="display:flex;flex-direction:column;gap:4px;">
+          <div style="height:7px;background:var(--surface-alt);border-radius:999px;overflow:hidden;">
+            <div style="width:${(i.diamond / max) * 100}%;height:100%;background:linear-gradient(90deg,#0284c7,#38bdf8);border-radius:999px;"></div>
+          </div>
+          <div style="height:7px;background:var(--surface-alt);border-radius:999px;overflow:hidden;">
+            <div style="width:${(i.jewellery / max) * 100}%;height:100%;background:linear-gradient(90deg,#c9a227,#f59e0b);border-radius:999px;"></div>
+          </div>
         </div>
       </div>`;
     })
@@ -255,6 +349,24 @@ function renderShell(innerHtml) {
 }
 
 /* ---------- Views ---------- */
+function kpiCardHtml({ title, val, total, accent = "gold", icon = "◆", sub = "", barColor = "#c9a227", onclick = "" }) {
+  const denom = Math.max(1, total || 0);
+  const pct = total ? Math.min(100, Math.round((val / denom) * 100)) : 0;
+  return `
+    <div class="kpi-card ${accent}" ${onclick ? `onclick="${onclick}"` : ""}>
+      <div class="kpi-top">
+        <div class="kpi-label">${esc(title)}</div>
+        <div class="kpi-icon">${icon}</div>
+      </div>
+      <div class="kpi-val-row">
+        <div class="kpi-val">${val}</div>
+        ${total ? `<span class="kpi-share">${pct}%</span>` : ""}
+      </div>
+      ${sub ? `<div class="kpi-sub">${esc(sub)}</div>` : ""}
+      <div class="kpi-bar"><div class="kpi-bar-fill" style="width:${total ? pct : 100}%;background:${barColor};"></div></div>
+    </div>`;
+}
+
 async function loadDashboardView() {
   const p = new URLSearchParams();
   if (state.filters.classification) p.set("classification", state.filters.classification);
@@ -263,46 +375,65 @@ async function loadDashboardView() {
   const data = await api(`/candidates/dashboard/?${p.toString()}`);
   const k = data.kpis;
   const c = data.charts;
+  const total = k.total_resumes_received || 0;
+  const relevantPool = (k.diamond_industry_candidates || 0) + (k.jewellery_industry_candidates || 0) + (k.both_industries_candidates || 0);
+  const relevantPct = total ? Math.round((relevantPool / total) * 100) : 0;
+  const shortlistPct = total ? Math.round(((k.shortlisted_candidates || 0) / total) * 100) : 0;
 
   renderShell(`
     <div class="flex-between mb-4">
       <div>
-        <h1 style="font-size:22px;font-weight:800;">Recruitment Intelligence Dashboard</h1>
-        <p class="muted">Real-time AI screening & WhatsApp intake analytics</p>
+        <h1 style="font-size:23px;font-weight:800;letter-spacing:-0.02em;">Recruitment Intelligence Dashboard</h1>
+        <p class="muted">Real-time AI screening, portal intake & Diamond/Jewellery talent analytics</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <select id="df-cls" class="select" style="width:auto;">
           <option value="">All Classifications</option>
-          ${Object.entries(CLS_LABELS).map(([k, v]) => `<option value="${k}" ${state.filters.classification === k ? "selected" : ""}>${v}</option>`).join("")}
+          ${Object.entries(CLS_LABELS).map(([key, v]) => `<option value="${key}" ${state.filters.classification === key ? "selected" : ""}>${v}</option>`).join("")}
         </select>
         <select id="df-src" class="select" style="width:auto;">
           <option value="">All Sources</option>
           <option value="WHATSAPP" ${state.filters.source_type === "WHATSAPP" ? "selected" : ""}>WhatsApp Business</option>
           <option value="MANUAL_UPLOAD" ${state.filters.source_type === "MANUAL_UPLOAD" ? "selected" : ""}>Manual Upload</option>
+          <option value="PORTAL" ${state.filters.source_type === "PORTAL" ? "selected" : ""}>Job Portal</option>
         </select>
-        <button class="btn btn-primary" onclick="navTo('inbox')">+ Upload / Simulate WhatsApp</button>
+        <button class="btn btn-gold" onclick="navTo('inbox')">+ Upload / Simulate WhatsApp</button>
+      </div>
+    </div>
+
+    <div class="hero-banner">
+      <div>
+        <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.12em;color:var(--gold-light);font-weight:700;">Executive Talent Snapshot</div>
+        <div style="font-size:18px;font-weight:800;margin-top:3px;">${relevantPct}% Direct Diamond & Jewellery Industry Match</div>
+        <div style="font-size:12px;color:#cbd5e1;margin-top:2px;">${relevantPool} domain-verified profiles out of ${total} total candidates · Shortlist conversion ${shortlistPct}%</div>
+      </div>
+      <div class="hero-stats">
+        <div class="hero-stat"><div class="hero-stat-label">Avg AI Score</div><div class="hero-stat-val" style="color:var(--gold-light);">${k.average_ai_score ?? 0}<span style="font-size:12px;color:#94a3b8;">/100</span></div></div>
+        <div class="hero-stat"><div class="hero-stat-label">Interviews</div><div class="hero-stat-val">${k.interview_scheduled_candidates ?? 0}</div></div>
+        <div class="hero-stat"><div class="hero-stat-label">Hired</div><div class="hero-stat-val" style="color:#34d399;">${k.hired_candidates ?? 0}</div></div>
+        <div class="hero-stat"><div class="hero-stat-label">WhatsApp / Portal</div><div class="hero-stat-val">${(k.whatsapp_intake_count ?? 0) + (k.portal_intake_count ?? 0)}</div></div>
       </div>
     </div>
 
     <div class="kpi-grid">
-      <div class="kpi-card navy" onclick="navTo('candidates_all')"><div class="kpi-label">Resumes Received</div><div class="kpi-val">${k.total_resumes_received}</div></div>
-      <div class="kpi-card navy"><div class="kpi-label">Analyzed</div><div class="kpi-val">${k.total_candidates_analyzed}</div></div>
-      <div class="kpi-card sky" onclick="navTo('candidates_diamond')"><div class="kpi-label">Diamond Industry</div><div class="kpi-val">${k.diamond_industry_candidates}</div></div>
-      <div class="kpi-card" onclick="navTo('candidates_jewellery')"><div class="kpi-label">Jewellery Industry</div><div class="kpi-val">${k.jewellery_industry_candidates}</div></div>
-      <div class="kpi-card emerald" onclick="navTo('candidates_both')"><div class="kpi-label">Both Industries</div><div class="kpi-val">${k.both_industries_candidates}</div></div>
-      <div class="kpi-card sky"><div class="kpi-label">Diamond Knowledge</div><div class="kpi-val">${k.diamond_knowledge_candidates}</div></div>
-      <div class="kpi-card"><div class="kpi-label">Potential (Verify)</div><div class="kpi-val">${k.potential_candidates}</div></div>
-      <div class="kpi-card slate"><div class="kpi-label">Non-Relevant</div><div class="kpi-val">${k.non_relevant_candidates}</div></div>
-      <div class="kpi-card emerald" onclick="navTo('candidates_shortlisted')"><div class="kpi-label">Shortlisted</div><div class="kpi-val">${k.shortlisted_candidates}</div></div>
-      <div class="kpi-card slate"><div class="kpi-label">Pending Processing</div><div class="kpi-val">${k.pending_processing}</div></div>
+      ${kpiCardHtml({ title: "Resumes Received", val: k.total_resumes_received, accent: "navy", icon: "📥", sub: "Total portal & upload pool", barColor: "#334155", onclick: "navTo('candidates_all')" })}
+      ${kpiCardHtml({ title: "Candidates Analyzed", val: k.total_candidates_analyzed, total, accent: "indigo", icon: "⚡", sub: "AI screened & scored", barColor: "#4f46e5" })}
+      ${kpiCardHtml({ title: "Diamond Industry", val: k.diamond_industry_candidates, total, accent: "sky", icon: "💎", sub: "Class A · Rough & Polished", barColor: "#0284c7", onclick: "navTo('candidates_diamond')" })}
+      ${kpiCardHtml({ title: "Jewellery Industry", val: k.jewellery_industry_candidates, total, accent: "gold", icon: "👑", sub: "Class B · Mfg, CAD & Retail", barColor: "#c9a227", onclick: "navTo('candidates_jewellery')" })}
+      ${kpiCardHtml({ title: "Both Industries", val: k.both_industries_candidates, total, accent: "emerald", icon: "✦", sub: "Class C · Dual domain experts", barColor: "#059669", onclick: "navTo('candidates_both')" })}
+      ${kpiCardHtml({ title: "Diamond Knowledge", val: k.diamond_knowledge_candidates, total, accent: "sky", icon: "🎓", sub: "GIA / IGI / HRD certified", barColor: "#0ea5e9" })}
+      ${kpiCardHtml({ title: "Potential (Verify)", val: k.potential_candidates, total, accent: "amber", icon: "🔍", sub: "Class E · Needs HR check", barColor: "#d97706" })}
+      ${kpiCardHtml({ title: "Non-Relevant", val: k.non_relevant_candidates, total, accent: "slate", icon: "🗂", sub: "Class F · Outside domain", barColor: "#64748b" })}
+      ${kpiCardHtml({ title: "Shortlisted", val: k.shortlisted_candidates, total, accent: "emerald", icon: "★", sub: "Ready for HOD interview", barColor: "#10b981", onclick: "navTo('candidates_shortlisted')" })}
+      ${kpiCardHtml({ title: "Pending Processing", val: k.pending_processing, total, accent: "slate", icon: "⏳", sub: "Awaiting screening queue", barColor: "#94a3b8" })}
     </div>
 
     <div class="charts-grid">
-      <div class="card"><h3 class="mb-3">Industry Classification Distribution</h3>${renderBarSvg(c.industry_distribution, "name", "value", "#0284c7")}</div>
+      <div class="card"><h3 class="mb-3">Industry Classification Mix</h3>${renderDonutSvg(c.industry_distribution)}</div>
       <div class="card"><h3 class="mb-3">Diamond vs Jewellery Experience</h3>${renderGroupedBarSvg(c.diamond_vs_jewellery)}</div>
-      <div class="card"><h3 class="mb-3">Experience Ranges</h3>${renderBarSvg(c.experience_ranges, "range", "count", "#0f172a")}</div>
+      <div class="card"><h3 class="mb-3">Experience Ranges</h3>${renderBarSvg(c.experience_ranges, "range", "count", "#4f46e5")}</div>
       <div class="card"><h3 class="mb-3">Top Detected Skills</h3>${renderBarSvg(c.skill_distribution.slice(0, 8), "skill_name", "count", "#c9a227")}</div>
-      <div class="card"><h3 class="mb-3">Employer Distribution</h3>${renderBarSvg(c.employer_distribution.slice(0, 7), "current_company", "count", "#334155")}</div>
+      <div class="card"><h3 class="mb-3">Employer Distribution</h3>${renderBarSvg(c.employer_distribution.slice(0, 7), "current_company", "count", "#0284c7")}</div>
       <div class="card"><h3 class="mb-3">Recruitment Pipeline</h3>${renderBarSvg(c.recruitment_pipeline, "stage", "count", "#059669")}</div>
       <div class="card" style="grid-column:1/-1;"><h3 class="mb-3">Monthly Candidate Intake</h3>${renderBarSvg(c.monthly_intake, "month", "count", "#c9a227")}</div>
     </div>`);
@@ -312,6 +443,7 @@ async function loadDashboardView() {
 }
 
 async function loadCandidatesView(preset) {
+  state.lastCandidatesPreset = preset;
   const p = new URLSearchParams();
   p.set("ordering", state.filters.ordering);
   if (state.filters.search) p.set("search", state.filters.search);
@@ -340,8 +472,8 @@ async function loadCandidatesView(preset) {
   renderShell(`
     <div class="flex-between mb-4">
       <div>
-        <h1 style="font-size:22px;font-weight:800;">${titles[preset]} (${res.count})</h1>
-        <p class="muted">${activeHodFilter ? `Filtered by HOD: ${esc(activeHodFilter.name)} (${esc(activeHodFilter.department)})` : "Filter, write manual designation, assign HOD interviewer, or export to Excel"}</p>
+        <h1 style="font-size:22px;font-weight:800;">${titles[preset]} <span class="badge" style="font-size:13px;vertical-align:middle;">${res.count}</span></h1>
+        <p class="muted">${activeHodFilter ? `Filtered by HOD: ${esc(activeHodFilter.name)} (${esc(activeHodFilter.department)})` : "Click any Candidate Name for full timeline & interview details · Inline edit Name, Contact No, Skills, Designation & HOD"}</p>
       </div>
       <div style="display:flex;gap:8px;">
         ${state.selectedIds.length >= 2 ? `<button class="btn btn-gold" onclick="navTo('compare', '${state.selectedIds.join(",")}')">Compare Selected (${state.selectedIds.length})</button>` : ""}
@@ -380,43 +512,85 @@ async function loadCandidatesView(preset) {
       <table>
         <thead>
           <tr>
-            <th></th><th>ID</th><th>Candidate</th><th>Contact</th><th>Role & Company</th>
-            <th>Manual Designation</th><th>HOD / Interviewer (Dept & Mgr)</th>
-            <th>Exp (Tot/Dia/Jew)</th><th>Skills</th><th>Classification</th>
-            <th>AI Score</th><th>Source</th><th>Status</th><th>Resume</th>
+            <th></th><th>ID</th><th>Candidate Name</th><th>Contact No & Email</th><th>Role & Company</th>
+            <th>Manual Designation</th><th>HOD / Interviewer</th>
+            <th>Exp (Tot/Dia/Jew)</th><th>Skills (Editable)</th><th>Classification</th>
+            <th>AI Score</th><th>Portal Date & Time</th><th>Status</th><th>Resume</th>
           </tr>
         </thead>
         <tbody>
-          ${rows.map((c) => `
+          ${rows.map((c) => {
+            const isEditName = state.editingNameId === c.id;
+            const isEditSkills = state.editingSkillsId === c.id;
+            const skillsArr = c.skills_list || [];
+            return `
             <tr>
               <td><input type="checkbox" ${state.selectedIds.includes(c.id) ? "checked" : ""} onchange="toggleSelect(${c.id})" /></td>
               <td style="font-family:monospace;font-size:11px;">${esc(c.candidate_code)}</td>
-              <td><a href="javascript:void(0)" onclick="navTo('profile', ${c.id})" style="font-weight:700;color:var(--text);">${esc(c.full_name)}</a><div class="muted">${esc(c.location)}</div></td>
-              <td>${esc(c.phone)}<div class="muted">${esc(c.email)}</div></td>
-              <td><strong>${esc(c.current_designation)}</strong><div class="muted">${esc(c.current_company)}</div></td>
+              <td style="min-width:170px;">
+                ${isEditName ? `
+                  <div style="display:flex;gap:4px;align-items:center;">
+                    <input id="edit-name-${c.id}" class="inline-edit-input" value="${esc(c.full_name)}" onkeydown="if(event.key==='Enter'){saveInlineName(${c.id});}else if(event.key==='Escape'){cancelInlineName();}" />
+                    <button class="btn btn-primary btn-xs" onclick="saveInlineName(${c.id})" title="Save name">✓</button>
+                    <button class="btn btn-xs" onclick="cancelInlineName()" title="Cancel">✕</button>
+                  </div>
+                ` : `
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <a href="javascript:void(0)" onclick="openCandidateDrawer(${c.id})" style="font-weight:700;color:var(--text);text-decoration:underline;text-decoration-color:rgba(201,162,39,0.55);text-underline-offset:3px;">${esc(c.full_name)}</a>
+                    <button class="btn btn-xs" style="padding:1px 5px;font-size:10px;" onclick="startInlineName(${c.id})" title="Edit Candidate Name">✎</button>
+                  </div>
+                `}
+                <div class="muted">${esc(c.location || "—")}</div>
+              </td>
+              <td style="min-width:155px;">
+                <input class="inline-edit-input" style="font-weight:600;margin-bottom:3px;" value="${esc(c.phone || "")}" placeholder="Enter contact no..." onchange="saveCandidateField(${c.id}, {phone: this.value}, 'Contact No updated')" />
+                <div class="muted">${esc(c.email || "—")}</div>
+              </td>
+              <td><strong>${esc(c.current_designation || "—")}</strong><div class="muted">${esc(c.current_company || "—")}</div></td>
               <td>
-                <input class="input" style="min-width:145px;padding:6px 8px;font-size:12px;" value="${esc(c.manual_designation || "")}" placeholder="Write designation..." onchange="saveCandidateHrField(${c.id}, {manual_designation: this.value})" />
+                <input class="inline-edit-input" style="min-width:140px;" value="${esc(c.manual_designation || "")}" placeholder="Write designation..." onchange="saveCandidateHrField(${c.id}, {manual_designation: this.value})" />
               </td>
               <td>
-                <select class="select" style="min-width:190px;padding:6px 8px;font-size:12px;" onchange="saveCandidateHrField(${c.id}, {assigned_hod: this.value ? Number(this.value) : null})">
+                <select class="select" style="min-width:180px;padding:6px 8px;font-size:12px;" onchange="saveCandidateHrField(${c.id}, {assigned_hod: this.value ? Number(this.value) : null})">
                   <option value="">-- Select HOD --</option>
                   ${hods.map((h) => `<option value="${h.id}" ${c.assigned_hod === h.id ? "selected" : ""}>${esc(h.name)} — ${esc(h.department)}${h.reporting_manager ? ` (Mgr: ${esc(h.reporting_manager)})` : ""}</option>`).join("")}
                 </select>
                 ${c.assigned_hod_name ? `<div class="muted" style="margin-top:3px;">${esc(c.assigned_hod_department)}${c.assigned_hod_reporting_manager ? ` · Mgr: ${esc(c.assigned_hod_reporting_manager)}` : ""}</div>` : ""}
               </td>
-              <td>${c.total_experience_years}y / <span style="color:var(--sky)">${c.diamond_experience_years}y</span> / <span style="color:var(--gold)">${c.jewellery_experience_years}y</span></td>
-              <td>${(c.skills_list || []).slice(0, 4).map((s) => `<span class="badge">${esc(s)}</span>`).join(" ")}</td>
+              <td style="white-space:nowrap;">${c.total_experience_years}y / <span style="color:var(--sky);font-weight:600;">${c.diamond_experience_years}y</span> / <span style="color:var(--gold);font-weight:600;">${c.jewellery_experience_years}y</span></td>
+              <td style="min-width:210px;">
+                ${isEditSkills ? `
+                  <div style="display:flex;flex-direction:column;gap:4px;">
+                    <input id="edit-skills-${c.id}" class="inline-edit-input" value="${esc(skillsArr.join(", "))}" placeholder="Comma-separated skills..." onkeydown="if(event.key==='Enter'){saveInlineSkills(${c.id});}else if(event.key==='Escape'){cancelInlineSkills();}" />
+                    <div style="display:flex;gap:4px;">
+                      <button class="btn btn-primary btn-xs" onclick="saveInlineSkills(${c.id})">Save Skills</button>
+                      <button class="btn btn-xs" onclick="cancelInlineSkills()">Cancel</button>
+                    </div>
+                  </div>
+                ` : `
+                  <div style="display:flex;flex-wrap:wrap;align-items:center;gap:2px;">
+                    ${skillsArr.slice(0, 6).map((s) => `<span class="skill-chip">${esc(s)}</span>`).join("") || `<span class="muted">No skills</span>`}
+                    ${skillsArr.length > 6 ? `<span class="muted">+${skillsArr.length - 6}</span>` : ""}
+                    <button class="btn btn-xs" style="padding:1px 6px;font-size:10px;margin-left:2px;" onclick="startInlineSkills(${c.id})" title="Edit Skills">✎ Skills</button>
+                  </div>
+                `}
+              </td>
               <td><span class="badge badge-${c.effective_classification}">${CLS_LABELS[c.effective_classification] || c.effective_classification}</span></td>
               <td><strong>${c.ai_screening_score.toFixed(1)}</strong>/100 <div class="muted">${Math.round(c.screening_confidence)}% conf</div></td>
-              <td>${esc(c.source_name)}</td>
+              <td style="white-space:nowrap;">
+                <div style="font-weight:700;">${fmtPortalDate(c.created_at)}</div>
+                <div class="muted">${fmtPortalTime(c.created_at)} · ${esc(c.source_name || "Portal")}</div>
+              </td>
               <td><span class="badge">${esc(c.hr_status)}</span></td>
               <td>
-                ${c.primary_resume_id ? `<button class="btn" onclick="downloadProtected('/api/candidates/list/${c.id}/resumes/${c.primary_resume_id}/download/', '${esc(c.primary_resume_filename)}')">⬇ PDF</button>` : "—"}
+                ${c.primary_resume_id ? `<button class="btn btn-xs" onclick="downloadProtected('/api/candidates/list/${c.id}/resumes/${c.primary_resume_id}/download/', '${esc(c.primary_resume_filename)}')">⬇ PDF</button>` : "—"}
               </td>
-            </tr>`).join("")}
+            </tr>`;
+          }).join("")}
         </tbody>
       </table>
-    </div>`);
+    </div>
+    ${state.drawerCandidateId ? `<div id="drawer-mount"></div>` : ""}`);
 
   document.getElementById("export-xlsx-btn").onclick = () => downloadProtected(`/api/candidates/list/export-excel/?${p.toString()}`, "diamond_talent_candidates.xlsx");
   document.getElementById("f-apply").onclick = () => {
@@ -426,7 +600,368 @@ async function loadCandidatesView(preset) {
     state.filters.ordering = document.getElementById("f-ord").value;
     loadCandidatesView(preset);
   };
+  if (state.drawerCandidateId) {
+    renderCandidateDrawerContents(state.drawerCandidateId);
+  }
 }
+
+window.startInlineName = (id) => {
+  state.editingNameId = id;
+  render();
+  setTimeout(() => document.getElementById(`edit-name-${id}`)?.focus(), 20);
+};
+window.cancelInlineName = () => { state.editingNameId = null; render(); };
+window.saveInlineName = async (id) => {
+  const val = document.getElementById(`edit-name-${id}`)?.value?.trim();
+  if (!val) return;
+  state.editingNameId = null;
+  await window.saveCandidateField(id, { full_name: val }, "Candidate Name updated");
+};
+
+window.startInlineSkills = (id) => {
+  state.editingSkillsId = id;
+  render();
+  setTimeout(() => document.getElementById(`edit-skills-${id}`)?.focus(), 20);
+};
+window.cancelInlineSkills = () => { state.editingSkillsId = null; render(); };
+window.saveInlineSkills = async (id) => {
+  const val = document.getElementById(`edit-skills-${id}`)?.value ?? "";
+  state.editingSkillsId = null;
+  await window.saveCandidateField(id, { skills: val }, "Candidate Skills updated");
+};
+
+window.saveCandidateField = async (candId, payload, okMsg = "Candidate details saved.") => {
+  try {
+    await api(`/candidates/list/${candId}/update_details/`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    state.statusBanner = okMsg;
+    render();
+  } catch (err) {
+    state.statusBanner = `Error saving details: ${err.message}`;
+    render();
+  }
+};
+
+window.openCandidateDrawer = async (id, editMode = false) => {
+  state.drawerCandidateId = id;
+  state.drawerEditMode = editMode;
+  let mount = document.getElementById("drawer-mount");
+  if (!mount) {
+    mount = document.createElement("div");
+    mount.id = "drawer-mount";
+    document.body.appendChild(mount);
+  }
+  await renderCandidateDrawerContents(id);
+};
+
+window.closeCandidateDrawer = () => {
+  state.drawerCandidateId = null;
+  state.drawerEditMode = false;
+  const mount = document.getElementById("drawer-mount");
+  if (mount) mount.remove();
+};
+
+async function renderCandidateDrawerContents(id) {
+  let mount = document.getElementById("drawer-mount");
+  if (!mount) {
+    mount = document.createElement("div");
+    mount.id = "drawer-mount";
+    document.body.appendChild(mount);
+  }
+  mount.innerHTML = `<div class="drawer-backdrop"><div class="drawer-card"><p class="muted">Loading candidate details...</p></div></div>`;
+  try {
+    const [c, hodRes] = await Promise.all([
+      api(`/candidates/list/${id}/`),
+      api("/candidates/hods/?page_size=200").catch(() => ({ results: [] })),
+    ]);
+    const hods = (hodRes.results || hodRes || []).filter((h) => h.is_active);
+    const isHiredOrClosed = ["HIRED", "REJECTED", "ARCHIVED", "OFFERED"].includes(c.hr_status);
+    const statusDotColor = c.hr_status === "HIRED" || c.hr_status === "SHORTLISTED" ? "#059669" : c.hr_status === "REJECTED" ? "#dc2626" : "#d97706";
+    const statusPretty = (c.hr_status || "NEW").replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (m) => m.toUpperCase());
+    const topStateText = c.hr_status === "HIRED" ? "Closed · Hired" : c.hr_status === "REJECTED" ? "Closed · Rejected" : statusPretty;
+
+    const shortlistedDone = Boolean(c.shortlisted_at) || ["SHORTLISTED", "INTERVIEW_SCHEDULED", "OFFERED", "HIRED"].includes(c.hr_status);
+    const interviewDone = Boolean(c.interview_scheduled_at || c.interview_remark) || ["INTERVIEW_SCHEDULED", "OFFERED", "HIRED"].includes(c.hr_status);
+    const hrRoundDone = Boolean(c.hr_round_at || c.hr_round_notes) || ["OFFERED", "HIRED"].includes(c.hr_status);
+
+    const stage1Status = shortlistedDone ? (interviewDone ? "Open" : "Open") : "Pending";
+    const stage2Status = c.hr_status === "HIRED" || c.hr_round_at ? "Completed" : (interviewDone ? "In progress" : "Pending");
+    const stage3Status = c.hr_status === "HIRED" ? "Closed" : (hrRoundDone ? statusPretty : "Pending");
+
+    if (state.drawerEditMode) {
+      mount.innerHTML = `
+        <div class="drawer-backdrop" onclick="if(event.target===this)closeCandidateDrawer()">
+          <div class="drawer-card">
+            <div class="drawer-header">
+              <div>
+                <div class="drawer-title">Edit Details — ${esc(c.full_name)}</div>
+                <div class="drawer-sub">${esc(c.candidate_code)} · Portal Intake: ${fmtPortalDateTime(c.created_at)}</div>
+              </div>
+              <button class="drawer-close" onclick="closeCandidateDrawer()">✕</button>
+            </div>
+            <form id="drawer-edit-form">
+              <div class="grid-3" style="gap:12px;">
+                <div><label class="kpi-label">Candidate Name *</label><input id="de-name" class="input mt-2" value="${esc(c.full_name)}" required /></div>
+                <div><label class="kpi-label">Contact No (Mobile)</label><input id="de-phone" class="input mt-2" value="${esc(c.phone || "")}" /></div>
+                <div><label class="kpi-label">Email</label><input id="de-email" class="input mt-2" value="${esc(c.email || "")}" /></div>
+
+                <div><label class="kpi-label">Designation / Role</label><input id="de-desig" class="input mt-2" value="${esc(c.manual_designation || c.current_designation || "")}" /></div>
+                <div><label class="kpi-label">HOD / Interviewer</label>
+                  <select id="de-hod" class="select mt-2">
+                    <option value="">-- Select HOD --</option>
+                    ${hods.map((h) => `<option value="${h.id}" ${c.assigned_hod === h.id ? "selected" : ""}>${esc(h.name)} (${esc(h.department)})</option>`).join("")}
+                  </select>
+                </div>
+                <div><label class="kpi-label">Candidate Type</label>
+                  <select id="de-type" class="select mt-2">
+                    <option value="">Auto (${esc(c.candidate_type_display)})</option>
+                    <option value="Experienced" ${c.candidate_type === "Experienced" ? "selected" : ""}>Experienced</option>
+                    <option value="Fresher" ${c.candidate_type === "Fresher" ? "selected" : ""}>Fresher</option>
+                  </select>
+                </div>
+
+                <div><label class="kpi-label">Qualification</label><input id="de-qual" class="input mt-2" value="${esc(c.qualification || c.qualification_display || "")}" placeholder="e.g. B.E. / GIA GG" /></div>
+                <div><label class="kpi-label">Location</label><input id="de-loc" class="input mt-2" value="${esc(c.location || "")}" /></div>
+                <div><label class="kpi-label">Current Company</label><input id="de-comp" class="input mt-2" value="${esc(c.current_company || "")}" /></div>
+
+                <div><label class="kpi-label">Current CTC</label><input id="de-cctc" class="input mt-2" value="${esc(c.current_ctc || "")}" placeholder="e.g. ₹4.5 LPA" /></div>
+                <div><label class="kpi-label">Expected CTC</label><input id="de-ectc" class="input mt-2" value="${esc(c.expected_ctc || "")}" placeholder="e.g. ₹6.0 LPA" /></div>
+                <div><label class="kpi-label">Notice Period</label><input id="de-notice" class="input mt-2" value="${esc(c.notice_period || "")}" placeholder="e.g. Immediate / 30 Days" /></div>
+
+                <div><label class="kpi-label">HR Status</label>
+                  <select id="de-status" class="select mt-2">
+                    ${["NEW","SCREENED","UNDER_REVIEW","SHORTLISTED","INTERVIEW_SCHEDULED","OFFERED","HIRED","REJECTED","ARCHIVED"].map((s) => `<option value="${s}" ${c.hr_status === s ? "selected" : ""}>${s}</option>`).join("")}
+                  </select>
+                </div>
+                <div><label class="kpi-label">Shortlisted Date</label><input id="de-short-at" type="datetime-local" class="input mt-2" value="${toLocalInputVal(c.shortlisted_at)}" /></div>
+                <div><label class="kpi-label">Interview Scheduled</label><input id="de-int-at" type="datetime-local" class="input mt-2" value="${toLocalInputVal(c.interview_scheduled_at)}" /></div>
+              </div>
+
+              <div class="mt-4">
+                <label class="kpi-label">Skills (comma-separated)</label>
+                <input id="de-skills" class="input mt-2" value="${esc((c.skills_list || []).join(", "))}" placeholder="e.g. 4Cs, Diamond grading, GIA, CAD/CAM" />
+              </div>
+
+              <div class="drawer-section mt-4">
+                <div class="drawer-section-title">Interview Remark</div>
+                <div class="grid-2" style="gap:10px;margin-top:6px;">
+                  <div><label class="kpi-label">Rating (1-5)</label>
+                    <select id="de-int-rating" class="select mt-2">
+                      <option value="">No rating</option>
+                      ${[5,4,3,2,1].map((r) => `<option value="${r}" ${Number(c.interview_rating) === r ? "selected" : ""}>${r} / 5 (${"★".repeat(r)})</option>`).join("")}
+                    </select>
+                  </div>
+                  <div><label class="kpi-label">Interview Decision</label><input id="de-int-dec" class="input mt-2" value="${esc(c.interview_decision || "")}" placeholder="e.g. Selected / On Hold / Rejected" /></div>
+                </div>
+                <textarea id="de-int-rem" class="textarea mt-2" rows="2" placeholder="Interview feedback & remarks...">${esc(c.interview_remark || "")}</textarea>
+              </div>
+
+              <div class="drawer-section">
+                <div class="drawer-section-title">HR Round & Offer Details</div>
+                <div class="grid-3" style="gap:10px;margin-top:6px;">
+                  <div><label class="kpi-label">HR Round Date</label><input id="de-hr-at" type="datetime-local" class="input mt-2" value="${toLocalInputVal(c.hr_round_at)}" /></div>
+                  <div><label class="kpi-label">HR Round By</label><input id="de-hr-by" class="input mt-2" value="${esc(c.hr_round_by || "")}" placeholder="e.g. Neha Kapoor" /></div>
+                  <div><label class="kpi-label">HR Decision</label><input id="de-hr-dec" class="input mt-2" value="${esc(c.hr_round_decision || "")}" placeholder="e.g. Hired / Offered" /></div>
+                  <div><label class="kpi-label">Offer CTC</label><input id="de-offer" class="input mt-2" value="${esc(c.offer_ctc || "")}" placeholder="e.g. ₹3.6 LPA" /></div>
+                  <div><label class="kpi-label">Joining Date</label><input id="de-join" class="input mt-2" value="${esc(c.joining_date_text || "")}" placeholder="e.g. 1 Dec" /></div>
+                </div>
+                <textarea id="de-hr-notes" class="textarea mt-2" rows="2" placeholder="HR round summary & joining notes...">${esc(c.hr_round_notes || "")}</textarea>
+              </div>
+
+              <div class="drawer-footer">
+                <button type="button" class="btn" onclick="openCandidateDrawer(${c.id}, false)">← Back to View</button>
+                <div style="display:flex;gap:8px;">
+                  <button type="button" class="btn" onclick="closeCandidateDrawer()">Cancel</button>
+                  <button type="submit" class="btn btn-primary">Save All Details</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>`;
+
+      document.getElementById("drawer-edit-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const hodVal = document.getElementById("de-hod").value;
+        const payload = {
+          full_name: document.getElementById("de-name").value.trim(),
+          phone: document.getElementById("de-phone").value.trim(),
+          email: document.getElementById("de-email").value.trim(),
+          manual_designation: document.getElementById("de-desig").value.trim(),
+          assigned_hod: hodVal ? Number(hodVal) : null,
+          candidate_type: document.getElementById("de-type").value,
+          qualification: document.getElementById("de-qual").value.trim(),
+          location: document.getElementById("de-loc").value.trim(),
+          current_company: document.getElementById("de-comp").value.trim(),
+          current_ctc: document.getElementById("de-cctc").value.trim(),
+          expected_ctc: document.getElementById("de-ectc").value.trim(),
+          notice_period: document.getElementById("de-notice").value.trim(),
+          hr_status: document.getElementById("de-status").value,
+          shortlisted_at: document.getElementById("de-short-at").value || null,
+          interview_scheduled_at: document.getElementById("de-int-at").value || null,
+          skills: document.getElementById("de-skills").value,
+          interview_rating: document.getElementById("de-int-rating").value || null,
+          interview_decision: document.getElementById("de-int-dec").value.trim(),
+          interview_remark: document.getElementById("de-int-rem").value.trim(),
+          hr_round_at: document.getElementById("de-hr-at").value || null,
+          hr_round_by: document.getElementById("de-hr-by").value.trim(),
+          hr_round_decision: document.getElementById("de-hr-dec").value.trim(),
+          offer_ctc: document.getElementById("de-offer").value.trim(),
+          joining_date_text: document.getElementById("de-join").value.trim(),
+          hr_round_notes: document.getElementById("de-hr-notes").value.trim(),
+        };
+        await api(`/candidates/list/${c.id}/update_details/`, { method: "POST", body: JSON.stringify(payload) });
+        state.statusBanner = `Updated details for ${payload.full_name}.`;
+        state.drawerEditMode = false;
+        await render();
+      };
+      return;
+    }
+
+    const latestIv = (c.interviews || [])[0];
+    const intDate = c.interview_scheduled_at || latestIv?.scheduled_at;
+    const intPerson = c.assigned_hod_name || latestIv?.hod_name || latestIv?.interviewer_name || "HOD / Panel";
+    const intRating = c.interview_rating ?? latestIv?.rating;
+    const intDecision = c.interview_decision || (latestIv?.status === "COMPLETED" ? "Completed" : "");
+    const intRemark = c.interview_remark || latestIv?.feedback || "";
+    const historyRows = c.history || [];
+
+    mount.innerHTML = `
+      <div class="drawer-backdrop" onclick="if(event.target===this)closeCandidateDrawer()">
+        <div class="drawer-card">
+          <div class="drawer-header">
+            <div>
+              <div class="drawer-title">${esc(c.full_name)}</div>
+              <div class="drawer-sub">
+                <span>${esc(c.manual_designation || c.current_designation || c.current_company || "Candidate Profile")}</span>
+                <span>·</span>
+                <span><span class="status-dot" style="background:${statusDotColor};"></span><strong style="color:${statusDotColor};">${esc(topStateText)}</strong></span>
+                <span class="badge badge-${c.effective_classification}">${CLS_LABELS[c.effective_classification] || c.effective_classification}</span>
+                <span class="badge">${esc(c.candidate_code)} · AI ${c.ai_screening_score.toFixed(0)}/100</span>
+              </div>
+            </div>
+            <button class="drawer-close" onclick="closeCandidateDrawer()" title="Close">✕</button>
+          </div>
+
+          <div class="stage-strip">
+            <div class="stage-card ${shortlistedDone ? "" : "pending"}">
+              <div class="stage-card-title">Shortlisted · ${stage1Status}</div>
+              <div class="stage-card-date">${c.shortlisted_at ? fmtShortDate(c.shortlisted_at) : (shortlistedDone ? fmtShortDate(c.updated_at) : "Pending")}</div>
+            </div>
+            <div class="stage-card ${interviewDone ? "" : "pending"}">
+              <div class="stage-card-title">Interview · ${stage2Status}</div>
+              <div class="stage-card-date">${intDate ? fmtShortDate(intDate) : "Not scheduled"}</div>
+            </div>
+            <div class="stage-card ${hrRoundDone ? "" : "pending"}">
+              <div class="stage-card-title">HR round · ${stage3Status}</div>
+              <div class="stage-card-date">${c.hr_round_at ? fmtShortDate(c.hr_round_at) : (hrRoundDone ? fmtShortDate(c.updated_at) : "Pending")}</div>
+            </div>
+          </div>
+
+          <div class="meta-grid">
+            <div><div class="meta-item-label">Department</div><div class="meta-item-val">${esc(c.assigned_hod_department || "—")}</div></div>
+            <div><div class="meta-item-label">HOD</div><div class="meta-item-val">${esc(c.assigned_hod_name || "—")}</div></div>
+            <div><div class="meta-item-label">Type</div><div class="meta-item-val">${esc(c.candidate_type_display || "—")}</div></div>
+
+            <div><div class="meta-item-label">Qualification</div><div class="meta-item-val">${esc(c.qualification_display || "—")}</div></div>
+            <div><div class="meta-item-label">Mobile</div><div class="meta-item-val">${esc(c.phone || "—")}</div></div>
+            <div><div class="meta-item-label">Email</div><div class="meta-item-val">${esc(c.email || "—")}</div></div>
+
+            <div><div class="meta-item-label">Location</div><div class="meta-item-val">${esc(c.location || "—")}</div></div>
+            <div><div class="meta-item-label">Source</div><div class="meta-item-val">${esc(c.source_name || "Portal")}</div></div>
+            <div><div class="meta-item-label">Current CTC</div><div class="meta-item-val">${esc(c.current_ctc || "—")}</div></div>
+
+            <div><div class="meta-item-label">Expected CTC</div><div class="meta-item-val">${esc(c.expected_ctc || "—")}</div></div>
+            <div><div class="meta-item-label">Notice period</div><div class="meta-item-val">${esc(c.notice_period || "—")}</div></div>
+            <div><div class="meta-item-label">Interview scheduled</div><div class="meta-item-val">${intDate ? fmtShortDate(intDate) : "—"}</div></div>
+
+            <div><div class="meta-item-label">Portal Date & Time</div><div class="meta-item-val">${fmtPortalDateTime(c.created_at)}</div></div>
+            <div><div class="meta-item-label">Experience</div><div class="meta-item-val">${c.total_experience_years}y (Dia ${c.diamond_experience_years}y · Jew ${c.jewellery_experience_years}y)</div></div>
+            <div><div class="meta-item-label">Company</div><div class="meta-item-val">${esc(c.current_company || "—")}</div></div>
+          </div>
+
+          <div class="drawer-section">
+            <div class="flex-between mb-3">
+              <div class="drawer-section-title" style="margin-bottom:0;">Skills</div>
+              <button class="btn btn-xs" onclick="openCandidateDrawer(${c.id}, true)">✎ Edit Skills & Details</button>
+            </div>
+            <div>${(c.skills_list || []).map((s) => `<span class="skill-chip">${esc(s)}</span>`).join("") || `<span class="muted">No skills recorded yet — click Edit details to add.</span>`}</div>
+          </div>
+
+          <div class="drawer-section">
+            <div class="drawer-section-title">Interview remark</div>
+            ${intRemark || intRating || intDecision ? `
+              <div class="drawer-section-meta">
+                <span>${intDate ? fmtShortDate(intDate) : "—"}</span>
+                <span>·</span><span>${esc(intPerson)}</span>
+                ${intRating ? `<span>·</span>${renderStars(intRating)}` : ""}
+                ${intDecision ? `<span>·</span><strong>${esc(intDecision)}</strong>` : ""}
+              </div>
+              <div style="font-size:13px;">${esc(intRemark || "—")}</div>
+            ` : `<div class="muted">No interview remark added yet. Click <strong>Edit details</strong> to record rating and feedback.</div>`}
+          </div>
+
+          <div class="drawer-section">
+            <div class="drawer-section-title">HR round</div>
+            ${c.hr_round_notes || c.hr_round_decision || c.offer_ctc || c.joining_date_text ? `
+              <div class="drawer-section-meta">
+                <span>${c.hr_round_at ? fmtShortDate(c.hr_round_at) : "—"}</span>
+                ${c.hr_round_by ? `<span>·</span><span>${esc(c.hr_round_by)}</span>` : ""}
+                ${c.hr_round_decision ? `<span>·</span><strong>${esc(c.hr_round_decision)}</strong>` : ""}
+                ${c.offer_ctc ? `<span>·</span><span>Offer ${esc(c.offer_ctc)}</span>` : ""}
+                ${c.joining_date_text ? `<span>·</span><span>Joining ${esc(c.joining_date_text)}</span>` : ""}
+              </div>
+              <div style="font-size:13px;">${esc(c.hr_round_notes || "—")}</div>
+            ` : `<div class="muted">No HR round details recorded yet. Click <strong>Edit details</strong> to update offer & joining details.</div>`}
+          </div>
+
+          <div class="drawer-section">
+            <div class="drawer-section-title" style="margin-bottom:8px;">History</div>
+            ${historyRows.map((h) => `
+              <div class="history-row">
+                <div class="history-date" title="${fmtPortalDateTime(h.timestamp)}">${fmtShortDate(h.timestamp)} · ${fmtPortalTime(h.timestamp)}</div>
+                <div>${esc(h.text)}</div>
+              </div>
+            `).join("") || `<div class="muted">No history entries yet.</div>`}
+          </div>
+
+          <div class="drawer-footer">
+            <button class="btn" onclick="closeCandidateDrawer(); navTo('profile', ${c.id})">Full AI Breakdown & Resume ↗</button>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-left:auto;">
+              ${isHiredOrClosed
+                ? `<button class="btn-outline-dark" onclick="reopenCandidateFromDrawer(${c.id})">Reopen</button>`
+                : `<button class="btn-outline-dark" onclick="quickShortlistFromDrawer(${c.id})">Shortlist</button>`}
+              <button class="btn-outline-dark" onclick="openCandidateDrawer(${c.id}, true)">Edit details</button>
+              <button class="btn-outline-danger" onclick="deleteCandidateFromDrawer(${c.id})">Delete</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  } catch (err) {
+    mount.innerHTML = `<div class="drawer-backdrop" onclick="closeCandidateDrawer()"><div class="drawer-card"><p style="color:var(--danger);">${esc(err.message)}</p></div></div>`;
+  }
+}
+
+window.reopenCandidateFromDrawer = async (id) => {
+  await api(`/candidates/list/${id}/reopen/`, { method: "POST", body: "{}" });
+  state.statusBanner = "Candidate reopened for review.";
+  await render();
+};
+
+window.quickShortlistFromDrawer = async (id) => {
+  await api(`/candidates/list/${id}/update_status/`, { method: "POST", body: JSON.stringify({ hr_status: "SHORTLISTED" }) });
+  state.statusBanner = "Candidate marked Shortlisted.";
+  await render();
+};
+
+window.deleteCandidateFromDrawer = async (id) => {
+  if (!confirm("Delete this candidate record?")) return;
+  await api(`/candidates/list/${id}/soft-delete/`, { method: "POST", body: JSON.stringify({ reason: "HR deletion from detail drawer" }) });
+  window.closeCandidateDrawer();
+  state.statusBanner = "Candidate removed.";
+  await render();
+};
 
 window.toggleSelect = (id) => {
   state.selectedIds = state.selectedIds.includes(id) ? state.selectedIds.filter((x) => x !== id) : [...state.selectedIds, id];
@@ -488,8 +1023,9 @@ async function loadInboxView() {
     <div class="grid-2 mb-4">
       <form id="manual-up-form" class="card">
         <h3 class="mb-3">Direct Resume Upload (PDF / DOCX / TXT / Image)</h3>
-        <input id="m-files" type="file" multiple accept=".pdf,.docx,.doc,.txt,.png,.jpg,.jpeg" class="input mb-3" />
-        <button class="btn btn-primary" type="submit">Upload & Run AI Screening</button>
+        <input id="m-files" type="file" multiple accept=".pdf,.docx,.doc,.txt,.rtf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" class="input mb-3" />
+        <div id="m-err" style="color:var(--danger);font-size:12px;margin-bottom:8px;"></div>
+        <button id="m-submit-btn" class="btn btn-primary" type="submit">Upload & Run AI Screening</button>
       </form>
       <form id="wa-sim-form" class="card">
         <h3 class="mb-3">WhatsApp Business Webhook Simulator</h3>
@@ -498,8 +1034,9 @@ async function loadInboxView() {
           <input id="w-phone" class="input" value="+919820123456" placeholder="Phone" />
         </div>
         <input id="w-cap" class="input mb-3" value="Applying for Diamond Grader role" placeholder="Caption" />
-        <input id="w-file" type="file" accept=".pdf,.docx,.doc,.txt,.png,.jpg,.jpeg" class="input mb-3" />
-        <button class="btn btn-emerald" type="submit">Simulate Incoming WhatsApp Resume</button>
+        <input id="w-file" type="file" accept=".pdf,.docx,.doc,.txt,.rtf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" class="input mb-3" />
+        <div id="w-err" style="color:var(--danger);font-size:12px;margin-bottom:8px;"></div>
+        <button id="w-submit-btn" class="btn btn-emerald" type="submit">Simulate Incoming WhatsApp Resume</button>
       </form>
     </div>
     <div class="card table-wrap" style="padding:0;">
@@ -510,8 +1047,11 @@ async function loadInboxView() {
             <td style="font-family:monospace;font-size:11px;">${esc(m.wa_message_id)}</td>
             <td><strong>${esc(m.sender_name)}</strong><div class="muted">${esc(m.sender_phone)}</div></td>
             <td>${esc(m.original_filename)}</td>
-            <td><span class="badge badge-C_BOTH">${esc(m.processing_status)} ${m.is_mock ? "(Mock)" : ""}</span></td>
-            <td>${m.candidate ? `<a href="javascript:void(0)" onclick="navTo('profile', ${m.candidate})" style="font-weight:700;">${esc(m.candidate_name)}</a>` : "—"}</td>
+            <td>
+              <span class="badge ${m.processing_status === "FAILED" ? "btn-danger" : "badge-C_BOTH"}">${esc(m.processing_status)} ${m.is_mock ? "(Mock)" : ""}</span>
+              ${m.error_message ? `<div style="color:var(--danger);font-size:11px;margin-top:2px;">${esc(m.error_message)}</div>` : ""}
+            </td>
+            <td>${m.candidate ? `<a href="javascript:void(0)" onclick="openCandidateDrawer(${m.candidate})" style="font-weight:700;">${esc(m.candidate_name)}</a>` : "—"}</td>
             <td>${m.ai_score ?? "—"}</td>
             <td class="muted">${new Date(m.received_at).toLocaleString()}</td>
           </tr>`).join("")}
@@ -534,28 +1074,60 @@ async function loadInboxView() {
 
   document.getElementById("manual-up-form").onsubmit = async (e) => {
     e.preventDefault();
+    const errEl = document.getElementById("m-err");
+    const btn = document.getElementById("m-submit-btn");
     const files = document.getElementById("m-files").files;
-    if (!files.length) return;
+    errEl.textContent = "";
+    if (!files.length) {
+      errEl.textContent = "Please choose at least one resume file (PDF, DOCX, TXT, PNG, or JPG).";
+      return;
+    }
     const fd = new FormData();
     Array.from(files).forEach((f) => fd.append("files", f));
-    const res = await api("/candidates/list/upload/", { method: "POST", body: fd });
-    state.statusBanner = `Screened ${res.created.length} resume(s) successfully.`;
-    if (res.created.length === 1) navTo("profile", res.created[0].id);
-    else loadInboxView();
+    btn.disabled = true;
+    btn.textContent = "Parsing & Running AI Screening...";
+    try {
+      const res = await api("/candidates/list/upload/", { method: "POST", body: fd });
+      const errSummary = (res.errors || []).map((x) => `${x.filename}: ${x.error}`).join("; ");
+      state.statusBanner = `Screened ${res.created.length} resume(s) successfully.${errSummary ? ` Failed: ${errSummary}` : ""}`;
+      if (res.created.length === 1 && !(res.errors || []).length) {
+        navTo("profile", res.created[0].id);
+      } else {
+        loadInboxView();
+      }
+    } catch (err) {
+      errEl.textContent = err.message || "Upload failed.";
+      btn.disabled = false;
+      btn.textContent = "Upload & Run AI Screening";
+    }
   };
 
   document.getElementById("wa-sim-form").onsubmit = async (e) => {
     e.preventDefault();
+    const errEl = document.getElementById("w-err");
+    const btn = document.getElementById("w-submit-btn");
     const f = document.getElementById("w-file").files[0];
-    if (!f) return;
+    errEl.textContent = "";
+    if (!f) {
+      errEl.textContent = "Please choose a resume file to simulate.";
+      return;
+    }
     const fd = new FormData();
     fd.append("file", f);
     fd.append("sender_name", document.getElementById("w-name").value);
     fd.append("sender_phone", document.getElementById("w-phone").value);
     fd.append("caption", document.getElementById("w-cap").value);
-    const res = await api("/whatsapp/simulate/", { method: "POST", body: fd });
-    state.statusBanner = `WhatsApp resume processed for ${res.candidate_name || res.candidate_code}!`;
-    loadInboxView();
+    btn.disabled = true;
+    btn.textContent = "Processing WhatsApp Resume...";
+    try {
+      const res = await api("/whatsapp/simulate/", { method: "POST", body: fd });
+      state.statusBanner = `WhatsApp resume processed for ${res.candidate_name || res.candidate_code}!`;
+      loadInboxView();
+    } catch (err) {
+      errEl.textContent = err.message || "WhatsApp simulation failed.";
+      btn.disabled = false;
+      btn.textContent = "Simulate Incoming WhatsApp Resume";
+    }
   };
 }
 
@@ -575,10 +1147,11 @@ async function loadProfileView(id) {
         <span class="badge badge-${c.effective_classification}">${CLS_LABELS[c.effective_classification]}</span>
         <span class="badge">${c.ai_screening_score}/100 (${Math.round(c.screening_confidence)}% conf)</span>
         <h1 style="font-size:22px;font-weight:800;margin-top:8px;">${esc(c.full_name)}</h1>
-        <p class="muted">${esc(c.manual_designation || c.current_designation)} at ${esc(c.current_company)} · ${esc(c.location)} · ${esc(c.phone)} · ${esc(c.email)}</p>
+        <p class="muted">${esc(c.manual_designation || c.current_designation)} at ${esc(c.current_company)} · ${esc(c.location)} · ${esc(c.phone)} · ${esc(c.email)} · Portal: ${fmtPortalDateTime(c.created_at)}</p>
         ${c.assigned_hod_name ? `<p class="muted" style="margin-top:4px;"><strong>Interviewer / HOD:</strong> ${esc(c.assigned_hod_name)} (${esc(c.assigned_hod_department)}${c.assigned_hod_reporting_manager ? ` · Reporting Mgr: ${esc(c.assigned_hod_reporting_manager)}` : ""})</p>` : ""}
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn" onclick="openCandidateDrawer(${c.id}, true)">✎ Edit Candidate Details</button>
         <select id="p-status" class="select" style="width:auto;">
           ${["NEW","SCREENED","UNDER_REVIEW","SHORTLISTED","INTERVIEW_SCHEDULED","OFFERED","HIRED","REJECTED"].map((s) => `<option value="${s}" ${c.hr_status === s ? "selected" : ""}>${s}</option>`).join("")}
         </select>
@@ -734,7 +1307,7 @@ function renderJdMatches(res) {
         <tbody>
           ${res.matches.map((m, i) => `<tr>
             <td><strong>#${i + 1}</strong></td>
-            <td><a href="javascript:void(0)" onclick="navTo('profile', ${m.candidate_id})" style="font-weight:700;">${esc(m.full_name)}</a></td>
+            <td><a href="javascript:void(0)" onclick="openCandidateDrawer(${m.candidate_id})" style="font-weight:700;">${esc(m.full_name)}</a></td>
             <td><span class="badge badge-${m.classification}">${CLS_LABELS[m.classification] || m.classification}</span></td>
             <td style="font-weight:800;color:var(--emerald);">${m.match_score}%</td>
             <td>${m.relevant_experience_years}y</td>
@@ -777,16 +1350,16 @@ async function loadCompareView(idsStr) {
 async function loadPipelineView() {
   const res = await api("/candidates/list/?page_size=100");
   const cands = res.results || [];
-  const stages = ["NEW", "SCREENED", "UNDER_REVIEW", "SHORTLISTED", "INTERVIEW_SCHEDULED", "OFFERED"];
+  const stages = ["NEW", "SCREENED", "UNDER_REVIEW", "SHORTLISTED", "INTERVIEW_SCHEDULED", "OFFERED", "HIRED"];
   renderShell(`
     <h1 style="font-size:22px;font-weight:800;">Interview & Hiring Pipeline</h1>
-    <p class="muted mb-4">Recruitment workflow stages</p>
+    <p class="muted mb-4">Recruitment workflow stages — click any candidate card for full timeline & interview remarks</p>
     <div class="pipeline-grid">
       ${stages.map((st) => {
         const items = cands.filter((c) => c.hr_status === st);
         return `<div class="card">
           <div class="flex-between mb-3"><strong>${st.replace("_", " ")}</strong><span class="badge">${items.length}</span></div>
-          ${items.map((c) => `<div class="card mb-3" style="padding:10px;background:var(--surface-alt);cursor:pointer;" onclick="navTo('profile', ${c.id})">
+          ${items.map((c) => `<div class="card mb-3" style="padding:10px;background:var(--surface-alt);cursor:pointer;" onclick="openCandidateDrawer(${c.id})">
             <strong>${esc(c.full_name)}</strong>
             <div class="muted">${esc(c.current_designation)}</div>
             <div style="color:var(--gold);font-weight:700;margin-top:4px;">${c.ai_screening_score}/100</div>

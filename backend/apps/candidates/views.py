@@ -3,10 +3,11 @@ import io
 import mimetypes
 from datetime import timedelta
 
-from django.db.models import Count, Q
+from django.db.models import Avg, Count, Q
 from django.db.models.functions import TruncMonth
 from django.http import FileResponse, HttpResponse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django_filters import rest_framework as df_filters
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -21,9 +22,11 @@ from apps.accounts.permissions import IsAdminOrHRManager, IsRecruiterOrAbove
 from apps.screening.jd_matcher import extract_jd_requirements, match_candidates_to_jd
 from apps.screening.parser import get_protected_resume_abs_path
 from apps.screening.pipeline import ingest_and_screen_resume, rescreen_existing_candidate
+from apps.taxonomy.models import SkillTaxonomy
 from .models import (
     AuditLog,
     Candidate,
+    CandidateSkill,
     HOD,
     HRNote,
     Interview,
@@ -142,7 +145,7 @@ class CandidateViewSet(viewsets.ModelViewSet):
         return (
             Candidate.objects.filter(is_deleted=False)
             .select_related("source", "organization", "assigned_hod")
-            .prefetch_related("skills", "certifications", "resumes")
+            .prefetch_related("skills", "certifications", "resumes", "education")
             .distinct()
         )
 
@@ -175,7 +178,10 @@ class CandidateViewSet(viewsets.ModelViewSet):
                 errors.append({"filename": f.name, "error": str(exc)})
 
         code = status.HTTP_201_CREATED if created else status.HTTP_400_BAD_REQUEST
-        return Response({"created": created, "errors": errors}, status=code)
+        payload = {"created": created, "errors": errors}
+        if errors and not created:
+            payload["detail"] = "; ".join(f"{e['filename']}: {e['error']}" for e in errors)
+        return Response(payload, status=code)
 
     @action(detail=True, methods=["post"])
     def rescreen(self, request, pk=None):
@@ -217,7 +223,18 @@ class CandidateViewSet(viewsets.ModelViewSet):
             return Response({"detail": "Invalid HR status."}, status=status.HTTP_400_BAD_REQUEST)
         old_status = cand.hr_status
         cand.hr_status = new_status
-        cand.save(update_fields=["hr_status", "updated_at"])
+        update_fields = ["hr_status", "updated_at"]
+        now = timezone.now()
+        if new_status == Candidate.HRStatus.SHORTLISTED and not cand.shortlisted_at:
+            cand.shortlisted_at = now
+            update_fields.append("shortlisted_at")
+        elif new_status == Candidate.HRStatus.INTERVIEW_SCHEDULED and not cand.interview_scheduled_at:
+            cand.interview_scheduled_at = now
+            update_fields.append("interview_scheduled_at")
+        elif new_status in (Candidate.HRStatus.OFFERED, Candidate.HRStatus.HIRED) and not cand.hr_round_at:
+            cand.hr_round_at = now
+            update_fields.append("hr_round_at")
+        cand.save(update_fields=update_fields)
         AuditLog.objects.create(
             organization=cand.organization,
             actor=request.user,
@@ -228,6 +245,184 @@ class CandidateViewSet(viewsets.ModelViewSet):
             details={"from": old_status, "to": new_status},
         )
         return Response({"id": cand.id, "hr_status": cand.hr_status})
+
+    def _apply_candidate_updates(self, cand, data, actor, ip_address):
+        """Shared helper to update editable candidate fields, skills, and interview/HR round details."""
+        text_fields = {
+            "full_name": 255,
+            "phone": 40,
+            "email": 254,
+            "location": 150,
+            "current_company": 255,
+            "current_designation": 255,
+            "manual_designation": 255,
+            "qualification": 200,
+            "candidate_type": 60,
+            "current_ctc": 80,
+            "expected_ctc": 80,
+            "notice_period": 80,
+            "interview_decision": 60,
+            "interview_remark": None,
+            "hr_round_by": 150,
+            "hr_round_decision": 60,
+            "offer_ctc": 80,
+            "joining_date_text": 80,
+            "hr_round_notes": None,
+        }
+        updated_fields = ["updated_at"]
+        changed_labels = []
+
+        for field, max_len in text_fields.items():
+            if field in data:
+                val = (data.get(field) or "").strip()
+                if field == "full_name" and not val:
+                    raise ValueError("Candidate name cannot be empty.")
+                if max_len:
+                    val = val[:max_len]
+                setattr(cand, field, val)
+                updated_fields.append(field)
+                changed_labels.append(field.replace("_", " "))
+
+        if "interview_rating" in data:
+            raw_rating = data.get("interview_rating")
+            if raw_rating in (None, "", 0, "0"):
+                cand.interview_rating = None
+            else:
+                try:
+                    rating_val = max(1, min(5, int(raw_rating)))
+                except (TypeError, ValueError):
+                    raise ValueError("Interview rating must be between 1 and 5.")
+                cand.interview_rating = rating_val
+            updated_fields.append("interview_rating")
+            changed_labels.append("interview rating")
+
+        for dt_field in ("shortlisted_at", "interview_scheduled_at", "hr_round_at"):
+            if dt_field in data:
+                raw_dt = data.get(dt_field)
+                if not raw_dt:
+                    setattr(cand, dt_field, None)
+                else:
+                    parsed = parse_datetime(str(raw_dt))
+                    if parsed is None:
+                        raise ValueError(f"Invalid datetime format for {dt_field}.")
+                    if timezone.is_naive(parsed):
+                        parsed = timezone.make_aware(parsed, timezone.get_current_timezone())
+                    setattr(cand, dt_field, parsed)
+                updated_fields.append(dt_field)
+                changed_labels.append(dt_field.replace("_", " "))
+
+        if "assigned_hod" in data:
+            hod_id = data.get("assigned_hod")
+            if hod_id in (None, "", 0, "0"):
+                cand.assigned_hod = None
+            else:
+                hod_obj = HOD.objects.filter(id=hod_id).first()
+                if not hod_obj:
+                    raise LookupError("Selected HOD not found.")
+                cand.assigned_hod = hod_obj
+            updated_fields.append("assigned_hod")
+            changed_labels.append("HOD")
+
+        if "hr_status" in data and data.get("hr_status"):
+            new_status = data.get("hr_status")
+            if new_status not in dict(Candidate.HRStatus.choices):
+                raise ValueError("Invalid HR status.")
+            cand.hr_status = new_status
+            updated_fields.append("hr_status")
+            changed_labels.append("status")
+
+        if len(updated_fields) > 1:
+            cand.save(update_fields=list(dict.fromkeys(updated_fields)))
+
+        if "skills" in data:
+            raw_skills = data.get("skills")
+            if isinstance(raw_skills, str):
+                skill_names = [s.strip() for s in raw_skills.split(",") if s.strip()]
+            elif isinstance(raw_skills, list):
+                skill_names = [str(s).strip() for s in raw_skills if str(s).strip()]
+            else:
+                raise ValueError("Skills must be a comma-separated string or list.")
+
+            deduped = []
+            seen = set()
+            for name in skill_names:
+                key = name.lower()
+                if key not in seen:
+                    seen.add(key)
+                    deduped.append(name[:120])
+
+            cand.skills.all().delete()
+            taxonomy_map = {
+                st.name.lower(): st for st in SkillTaxonomy.objects.filter(is_active=True)
+            }
+            for sname in deduped:
+                tax = taxonomy_map.get(sname.lower())
+                CandidateSkill.objects.create(
+                    candidate=cand,
+                    taxonomy_skill=tax,
+                    skill_name=tax.name if tax else sname,
+                    category=tax.category if tax else "GENERAL",
+                    proficiency="HR Edited",
+                )
+            changed_labels.append("skills")
+
+        if changed_labels:
+            AuditLog.objects.create(
+                organization=cand.organization,
+                actor=actor,
+                action="CANDIDATE_DETAILS_UPDATED",
+                target_type="Candidate",
+                target_id=str(cand.id),
+                ip_address=ip_address,
+                details={"fields": list(dict.fromkeys(changed_labels))},
+            )
+        return cand
+
+    def partial_update(self, request, *args, **kwargs):
+        cand = self.get_object()
+        try:
+            self._apply_candidate_updates(cand, request.data, request.user, _client_ip(request))
+        except LookupError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_404_NOT_FOUND)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        cand.refresh_from_db()
+        return Response(CandidateDetailSerializer(cand).data)
+
+    @action(detail=True, methods=["post"])
+    def update_details(self, request, pk=None):
+        """Updates editable candidate profile fields (name, contact no, skills, CTC, interview/HR round, etc.)."""
+        cand = self.get_object()
+        try:
+            self._apply_candidate_updates(cand, request.data, request.user, _client_ip(request))
+        except LookupError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_404_NOT_FOUND)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        cand.refresh_from_db()
+        return Response(CandidateDetailSerializer(cand).data)
+
+    @action(detail=True, methods=["post"])
+    def reopen(self, request, pk=None):
+        """Reopens a hired/rejected/archived candidate back to active review."""
+        cand = self.get_object()
+        old_status = cand.hr_status
+        cand.hr_status = (
+            Candidate.HRStatus.SHORTLISTED
+            if cand.shortlisted_at
+            else Candidate.HRStatus.UNDER_REVIEW
+        )
+        cand.save(update_fields=["hr_status", "updated_at"])
+        AuditLog.objects.create(
+            organization=cand.organization,
+            actor=request.user,
+            action="CANDIDATE_REOPENED",
+            target_type="Candidate",
+            target_id=str(cand.id),
+            ip_address=_client_ip(request),
+            details={"from": old_status, "to": cand.hr_status},
+        )
+        return Response(CandidateDetailSerializer(cand).data)
 
     @action(detail=True, methods=["post"])
     def assign_hr_fields(self, request, pk=None):
@@ -544,6 +739,11 @@ class DashboardAnalyticsView(APIView):
         potential_count = cls_count("E_POTENTIAL")
         non_relevant_count = cls_count("F_NON_RELEVANT")
         shortlisted_count = filtered_qs.filter(hr_status=Candidate.HRStatus.SHORTLISTED).count()
+        hired_count = filtered_qs.filter(hr_status=Candidate.HRStatus.HIRED).count()
+        interview_count = filtered_qs.filter(hr_status=Candidate.HRStatus.INTERVIEW_SCHEDULED).count()
+        avg_score = round(filtered_qs.aggregate(avg=Avg("ai_screening_score"))["avg"] or 0.0, 1)
+        whatsapp_count = filtered_qs.filter(source__source_type="WHATSAPP").count()
+        portal_count = filtered_qs.filter(source__source_type="PORTAL").count()
 
         kpis = {
             "total_resumes_received": total_received,
@@ -556,6 +756,11 @@ class DashboardAnalyticsView(APIView):
             "non_relevant_candidates": non_relevant_count,
             "shortlisted_candidates": shortlisted_count,
             "pending_processing": pending_processing,
+            "average_ai_score": avg_score,
+            "hired_candidates": hired_count,
+            "interview_scheduled_candidates": interview_count,
+            "whatsapp_intake_count": whatsapp_count,
+            "portal_intake_count": portal_count,
         }
 
         industry_distribution = [

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { FileSpreadsheet, Search } from "lucide-react";
 import { apiDownload, apiFetch } from "../api/client";
+import { CandidateDetailDrawer } from "../components/CandidateDetailDrawer";
 import { CandidateTable } from "../components/CandidateTable";
 import { CandidateListItem, HODItem } from "../types";
 
@@ -18,6 +19,7 @@ export const CandidatesPage: React.FC<CandidatesPageProps> = ({ presetMode = "AL
   const [totalCount, setTotalCount] = useState(0);
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [drawerCandidateId, setDrawerCandidateId] = useState<number | null>(null);
 
   // Filters
   const [search, setSearch] = useState(searchParams.get("search") || "");
@@ -67,6 +69,14 @@ export const CandidatesPage: React.FC<CandidatesPageProps> = ({ presetMode = "AL
     payload: { manual_designation?: string; assigned_hod?: number | null }
   ) => {
     await apiFetch(`/candidates/list/${candId}/assign_hr_fields/`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    loadCandidates();
+  };
+
+  const handleUpdateDetails = async (candId: number, payload: Record<string, any>) => {
+    await apiFetch(`/candidates/list/${candId}/update_details/`, {
       method: "POST",
       body: JSON.stringify(payload),
     });
@@ -222,7 +232,18 @@ export const CandidatesPage: React.FC<CandidatesPageProps> = ({ presetMode = "AL
         onToggleSelect={toggleSelect}
         onCompareSelected={() => navigate(`/compare?ids=${selectedIds.join(",")}`)}
         onAssignHrField={handleAssignHrField}
+        onUpdateDetails={handleUpdateDetails}
+        onOpenDetail={(cid) => setDrawerCandidateId(cid)}
       />
+
+      {drawerCandidateId !== null && (
+        <CandidateDetailDrawer
+          candidateId={drawerCandidateId}
+          hods={hods}
+          onClose={() => setDrawerCandidateId(null)}
+          onUpdated={loadCandidates}
+        />
+      )}
 
       {/* Pagination */}
       <div className="flex items-center justify-between text-xs text-slate-500">

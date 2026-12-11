@@ -39,8 +39,11 @@ export const ResumeInboxPage: React.FC = () => {
         body: fd,
       });
       const data = await resp.json();
-      if (!resp.ok) throw new Error(data.detail || "Upload failed");
-      setStatusMsg(`Screened ${data.created.length} resume(s) successfully.`);
+      const errList = Array.isArray(data.errors)
+        ? data.errors.map((x: any) => `${x.filename}: ${x.error}`).join("; ")
+        : "";
+      if (!resp.ok) throw new Error(data.detail || errList || "Upload failed");
+      setStatusMsg(`Screened ${data.created.length} resume(s) successfully.${errList ? ` Failed: ${errList}` : ""}`);
       setFiles(null);
       if (data.created.length === 1) {
         navigate(`/candidates/${data.created[0].id}`);
@@ -144,7 +147,7 @@ export const ResumeInboxPage: React.FC = () => {
           <input
             type="file"
             multiple
-            accept=".pdf,.docx,.doc,.txt,.png,.jpg,.jpeg"
+            accept=".pdf,.docx,.doc,.txt,.rtf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff"
             onChange={(e) => setFiles(e.target.files)}
             className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-slate-100 dark:file:bg-navy-800 file:font-semibold"
           />
@@ -191,7 +194,7 @@ export const ResumeInboxPage: React.FC = () => {
           />
           <input
             type="file"
-            accept=".pdf,.docx,.doc,.txt,.png,.jpg,.jpeg"
+            accept=".pdf,.docx,.doc,.txt,.rtf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff"
             onChange={(e) => setWaFile(e.target.files?.[0] || null)}
             className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-emerald-50 dark:file:bg-navy-800 file:font-semibold"
           />

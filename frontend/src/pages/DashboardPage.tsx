@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Filter, RefreshCw, Upload } from "lucide-react";
+import { Award, Clock, Crown, Filter, Gem, Inbox, RefreshCw, SearchCheck, Sparkles, Star, Upload, Users, XCircle } from "lucide-react";
 import { apiFetch } from "../api/client";
 import { ChartsPanel } from "../components/ChartsPanel";
 import { KpiCard } from "../components/KpiCard";
@@ -104,19 +104,54 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 10 Enterprise KPI Cards */}
+      {/* Executive Snapshot Banner */}
+      {k && (
+        <div className="rounded-2xl bg-gradient-to-r from-navy-900 via-slate-900 to-navy-800 text-white p-5 border border-gold-500/30 shadow-lg flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-widest text-gold-400">Executive Talent Snapshot</p>
+            <h2 className="text-lg font-extrabold mt-0.5">
+              {k.total_resumes_received
+                ? Math.round(((k.diamond_industry_candidates + k.jewellery_industry_candidates + k.both_industries_candidates) / k.total_resumes_received) * 100)
+                : 0}% Direct Diamond & Jewellery Industry Match
+            </h2>
+            <p className="text-xs text-slate-300 mt-0.5">
+              {k.diamond_industry_candidates + k.jewellery_industry_candidates + k.both_industries_candidates} domain-verified profiles out of {k.total_resumes_received} total candidates
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-6">
+            <div className="border-l-2 border-gold-500/50 pl-3.5">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Avg AI Score</div>
+              <div className="text-xl font-extrabold text-gold-400">{k.average_ai_score ?? 0}<span className="text-xs text-slate-400">/100</span></div>
+            </div>
+            <div className="border-l-2 border-gold-500/50 pl-3.5">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Interviews</div>
+              <div className="text-xl font-extrabold">{k.interview_scheduled_candidates ?? 0}</div>
+            </div>
+            <div className="border-l-2 border-gold-500/50 pl-3.5">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Hired</div>
+              <div className="text-xl font-extrabold text-emerald-400">{k.hired_candidates ?? 0}</div>
+            </div>
+            <div className="border-l-2 border-gold-500/50 pl-3.5">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">WhatsApp / Portal</div>
+              <div className="text-xl font-extrabold">{(k.whatsapp_intake_count ?? 0) + (k.portal_intake_count ?? 0)}</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 10 Enhanced Enterprise KPI Cards */}
       {k && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-          <KpiCard title="Resumes Received" value={k.total_resumes_received} accent="navy" onClick={() => navigate("/candidates")} />
-          <KpiCard title="Candidates Analyzed" value={k.total_candidates_analyzed} accent="navy" />
-          <KpiCard title="Diamond Industry" value={k.diamond_industry_candidates} accent="sky" onClick={() => navigate("/candidates/diamond")} />
-          <KpiCard title="Jewellery Industry" value={k.jewellery_industry_candidates} accent="gold" onClick={() => navigate("/candidates/jewellery")} />
-          <KpiCard title="Both Industries" value={k.both_industries_candidates} accent="emerald" onClick={() => navigate("/candidates/both")} />
-          <KpiCard title="Diamond Knowledge" value={k.diamond_knowledge_candidates} subtitle="GIA / IGI / HRD" accent="sky" />
-          <KpiCard title="Potential (Verify)" value={k.potential_candidates} accent="gold" />
-          <KpiCard title="Non-Relevant" value={k.non_relevant_candidates} accent="slate" />
-          <KpiCard title="Shortlisted" value={k.shortlisted_candidates} accent="emerald" onClick={() => navigate("/candidates/shortlisted")} />
-          <KpiCard title="Pending Processing" value={k.pending_processing} accent="slate" />
+          <KpiCard title="Resumes Received" value={k.total_resumes_received} subtitle="Total intake pool" icon={<Inbox className="w-4 h-4" />} accent="navy" onClick={() => navigate("/candidates")} />
+          <KpiCard title="Candidates Analyzed" value={k.total_candidates_analyzed} total={k.total_resumes_received} subtitle="AI screened & scored" icon={<Sparkles className="w-4 h-4" />} accent="indigo" />
+          <KpiCard title="Diamond Industry" value={k.diamond_industry_candidates} total={k.total_resumes_received} subtitle="Class A · Rough & Polished" icon={<Gem className="w-4 h-4" />} accent="sky" onClick={() => navigate("/candidates/diamond")} />
+          <KpiCard title="Jewellery Industry" value={k.jewellery_industry_candidates} total={k.total_resumes_received} subtitle="Class B · Mfg, CAD & Retail" icon={<Crown className="w-4 h-4" />} accent="gold" onClick={() => navigate("/candidates/jewellery")} />
+          <KpiCard title="Both Industries" value={k.both_industries_candidates} total={k.total_resumes_received} subtitle="Class C · Dual domain" icon={<Users className="w-4 h-4" />} accent="emerald" onClick={() => navigate("/candidates/both")} />
+          <KpiCard title="Diamond Knowledge" value={k.diamond_knowledge_candidates} total={k.total_resumes_received} subtitle="GIA / IGI / HRD" icon={<Award className="w-4 h-4" />} accent="sky" />
+          <KpiCard title="Potential (Verify)" value={k.potential_candidates} total={k.total_resumes_received} subtitle="Class E · HR check" icon={<SearchCheck className="w-4 h-4" />} accent="amber" />
+          <KpiCard title="Non-Relevant" value={k.non_relevant_candidates} total={k.total_resumes_received} subtitle="Outside domain" icon={<XCircle className="w-4 h-4" />} accent="slate" />
+          <KpiCard title="Shortlisted" value={k.shortlisted_candidates} total={k.total_resumes_received} subtitle="Ready for interview" icon={<Star className="w-4 h-4" />} accent="emerald" onClick={() => navigate("/candidates/shortlisted")} />
+          <KpiCard title="Pending Processing" value={k.pending_processing} total={k.total_resumes_received} subtitle="Screening queue" icon={<Clock className="w-4 h-4" />} accent="slate" />
         </div>
       )}
 
