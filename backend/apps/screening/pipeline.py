@@ -174,6 +174,7 @@ def ingest_and_screen_resume(
         organization=organization,
         original_filename=filename[:255],
         stored_path=stored_path,
+        file_content=content_bytes,
         file_hash=sha256_hex,
         file_size_bytes=len(content_bytes),
         mime_type=mime_type,
@@ -261,6 +262,9 @@ def rescreen_existing_candidate(candidate: Candidate, actor=None) -> Candidate:
     if resume.stored_path:
         try:
             abs_path = get_protected_resume_abs_path(resume.stored_path)
+            if not abs_path.exists() and resume.file_content:
+                abs_path.parent.mkdir(parents=True, exist_ok=True)
+                abs_path.write_bytes(bytes(resume.file_content))
             if abs_path.exists():
                 ext = Path(resume.original_filename or abs_path.name).suffix.lower() or abs_path.suffix.lower()
                 parsed = extract_resume_text(abs_path, ext)

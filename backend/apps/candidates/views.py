@@ -515,14 +515,62 @@ class CandidateViewSet(viewsets.ModelViewSet):
         )
         return Response({"detail": "Candidate removed and audit logged."}, status=status.HTTP_200_OK)
 
+    def _resolve_resume_bytes_and_mime(self, resume):
+        """
+        Resolves resume binary from protected disk storage, DB fallback (for ephemeral
+        cloud filesystems like Render Free Tier), or builds a clean PDF from extracted_text
+        if legacy binary was cleared.
+        """
+        abs_path = get_protected_resume_abs_path(resume.stored_path) if resume.stored_path else None
+        if abs_path and abs_path.exists():
+            mime, _ = mimetypes.guess_type(resume.original_filename)
+            return abs_path.read_bytes(), (mime or resume.mime_type or "application/octet-stream"), resume.original_filename
+
+        if resume.file_content:
+            raw = bytes(resume.file_content)
+            if abs_path:
+                try:
+                    abs_path.parent.mkdir(parents=True, exist_ok=True)
+                    abs_path.write_bytes(raw)
+                except OSError:
+                    pass
+            mime, _ = mimetypes.guess_type(resume.original_filename)
+            return raw, (mime or resume.mime_type or "application/octet-stream"), resume.original_filename
+
+        if resume.extracted_text:
+            import pymupdf as fitz
+
+            doc = fitz.open()
+            page = doc.new_page(width=595, height=842)
+            y = 48
+            lines = [
+                f"{resume.candidate.full_name} — {resume.original_filename}",
+                "(Reconstructed from archived extracted text; original file was cleared on ephemeral host storage)",
+                "",
+            ] + resume.extracted_text.splitlines()
+            for raw_line in lines:
+                wrapped = [raw_line[i : i + 92] for i in range(0, len(raw_line), 92)] or [""]
+                for ln in wrapped:
+                    if y > 790:
+                        page = doc.new_page(width=595, height=842)
+                        y = 48
+                    page.insert_text((42, y), ln, fontsize=9.5, fontname="helv")
+                    y += 13
+            pdf_bytes = doc.tobytes()
+            doc.close()
+            pdf_name = f"{resume.original_filename.rsplit('.', 1)[0]}.pdf"
+            return pdf_bytes, "application/pdf", pdf_name
+
+        return None, None, None
+
     @action(detail=True, methods=["get"], url_path=r"resumes/(?P<resume_id>\d+)/download")
     def download_resume(self, request, pk=None, resume_id=None):
         cand = self.get_object()
         resume = Resume.objects.filter(id=resume_id, candidate=cand).first()
         if not resume:
             return Response({"detail": "Resume not found."}, status=status.HTTP_404_NOT_FOUND)
-        abs_path = get_protected_resume_abs_path(resume.stored_path)
-        if not abs_path.exists():
+        content_bytes, mime, filename = self._resolve_resume_bytes_and_mime(resume)
+        if content_bytes is None:
             return Response({"detail": "Stored resume file missing on disk."}, status=status.HTTP_404_NOT_FOUND)
         AuditLog.objects.create(
             organization=cand.organization,
@@ -531,13 +579,12 @@ class CandidateViewSet(viewsets.ModelViewSet):
             target_type="Resume",
             target_id=str(resume.id),
             ip_address=_client_ip(request),
-            details={"filename": resume.original_filename, "candidate_code": cand.candidate_code},
+            details={"filename": filename, "candidate_code": cand.candidate_code},
         )
-        mime, _ = mimetypes.guess_type(resume.original_filename)
         return FileResponse(
-            open(abs_path, "rb"),
+            io.BytesIO(content_bytes),
             as_attachment=True,
-            filename=resume.original_filename,
+            filename=filename,
             content_type=mime or "application/octet-stream",
         )
 
@@ -547,12 +594,11 @@ class CandidateViewSet(viewsets.ModelViewSet):
         resume = Resume.objects.filter(id=resume_id, candidate=cand).first()
         if not resume:
             return Response({"detail": "Resume not found."}, status=status.HTTP_404_NOT_FOUND)
-        abs_path = get_protected_resume_abs_path(resume.stored_path)
-        if not abs_path.exists():
+        content_bytes, mime, filename = self._resolve_resume_bytes_and_mime(resume)
+        if content_bytes is None:
             return Response({"detail": "Stored resume file missing."}, status=status.HTTP_404_NOT_FOUND)
-        mime, _ = mimetypes.guess_type(resume.original_filename)
-        resp = FileResponse(open(abs_path, "rb"), content_type=mime or "application/pdf")
-        resp["Content-Disposition"] = f'inline; filename="{resume.original_filename}"'
+        resp = FileResponse(io.BytesIO(content_bytes), content_type=mime or "application/pdf")
+        resp["Content-Disposition"] = f'inline; filename="{filename}"'
         return resp
 
     @action(detail=False, methods=["get"], url_path="export-excel")

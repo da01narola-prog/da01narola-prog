@@ -32,11 +32,14 @@ export const CandidateProfilePage: React.FC = () => {
     setCand(data);
     setOverrideCls(data.effective_classification);
     const primary = data.resumes.find((r) => r.is_primary) || data.resumes[0];
-    if (primary && primary.mime_type === "application/pdf") {
+    if (primary && (primary.mime_type === "application/pdf" || primary.mime_type?.startsWith("image/"))) {
       fetch(primary.preview_url, {
         headers: { Authorization: `Bearer ${getAccessToken()}` },
       })
-        .then((r) => r.blob())
+        .then((r) => {
+          if (!r.ok) throw new Error("Preview unavailable");
+          return r.blob();
+        })
         .then((b) => setPreviewBlobUrl(URL.createObjectURL(b)))
         .catch(() => {});
     }
@@ -430,7 +433,11 @@ export const CandidateProfilePage: React.FC = () => {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="border border-slate-200 dark:border-navy-700 rounded-lg overflow-hidden h-[520px] bg-slate-100">
                 {previewBlobUrl ? (
-                  <iframe src={previewBlobUrl} title="Resume PDF Preview" className="w-full h-full" />
+                  primaryResume.mime_type?.startsWith("image/") ? (
+                    <img src={previewBlobUrl} alt="Resume Preview" className="w-full h-full object-contain" />
+                  ) : (
+                    <iframe src={previewBlobUrl} title="Resume PDF Preview" className="w-full h-full" />
+                  )
                 ) : (
                   <div className="p-6 text-xs text-slate-500">
                     Inline PDF preview is available for PDF files. Use Download Resume for {primaryResume.original_filename}.

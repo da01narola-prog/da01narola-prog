@@ -593,3 +593,35 @@ class DiamondTalentSystemTests(APITestCase):
         self.assertEqual(doc_res.status_code, status.HTTP_201_CREATED)
         doc_cand = Candidate.objects.get(id=doc_res.data["created"][0]["id"])
         self.assertIn("PRIYA", doc_cand.full_name.upper())
+
+    def test_resume_preview_and_download_survive_ephemeral_disk_wipe(self):
+        from apps.screening.parser import get_protected_resume_abs_path
+
+        cand = ingest_and_screen_resume(
+            filename="jay_obeal.pdf",
+            content_bytes=_build_pdf("JAY-AR M. OBEAL\njayr.obeal@gmail.com\n0991-725-7530\nDiamond Grader | Kiran Gems\n2021 - Present"),
+            source_type="MANUAL_UPLOAD",
+            uploaded_by=self.admin,
+        )
+        resume = cand.resumes.first()
+        abs_path = get_protected_resume_abs_path(resume.stored_path)
+        self.assertTrue(abs_path.exists())
+        self.assertIsNotNone(resume.file_content)
+
+        # Simulate Render ephemeral disk wipe
+        abs_path.unlink()
+        self.assertFalse(abs_path.exists())
+
+        self._auth_as(self.admin)
+        prev_res = self.client.get(f"/api/candidates/list/{cand.id}/resumes/{resume.id}/preview/")
+        self.assertEqual(prev_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(b"".join(prev_res.streaming_content)[:5], b"%PDF-")
+
+        # Also simulate legacy row without file_content (reconstructs PDF from extracted_text)
+        resume.file_content = None
+        resume.save(update_fields=["file_content"])
+        if abs_path.exists():
+            abs_path.unlink()
+        prev_legacy = self.client.get(f"/api/candidates/list/{cand.id}/resumes/{resume.id}/preview/")
+        self.assertEqual(prev_legacy.status_code, status.HTTP_200_OK)
+        self.assertEqual(b"".join(prev_legacy.streaming_content)[:5], b"%PDF-")

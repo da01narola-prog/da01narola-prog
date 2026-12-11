@@ -162,6 +162,7 @@ class Resume(models.Model):
     )
     original_filename = models.CharField(max_length=255)
     stored_path = models.CharField(max_length=500, help_text="Relative path inside PROTECTED_RESUME_DIR")
+    file_content = models.BinaryField(null=True, blank=True, help_text="Database copy for ephemeral cloud hosts")
     file_hash = models.CharField(max_length=64, db_index=True)
     file_size_bytes = models.PositiveIntegerField(default=0)
     mime_type = models.CharField(max_length=120, blank=True)

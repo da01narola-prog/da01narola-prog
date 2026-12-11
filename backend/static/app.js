@@ -1216,15 +1216,37 @@ async function loadProfileView(id) {
     ${resObj ? `<div class="card">
       <h3 class="mb-3">Original Resume vs. Extracted Text (${esc(resObj.extraction_method)})</h3>
       <div class="grid-2">
-        <iframe id="pdf-frame" style="width:100%;height:460px;border:1px solid var(--border);border-radius:8px;"></iframe>
+        <div id="resume-preview-box" style="width:100%;height:460px;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface-alt);display:flex;align-items:center;justify-content:center;">
+          ${resObj.mime_type === "application/pdf"
+            ? `<iframe id="pdf-frame" style="width:100%;height:100%;border:none;"></iframe>`
+            : (resObj.mime_type || "").startsWith("image/")
+              ? `<img id="img-frame" alt="Resume preview" style="max-width:100%;max-height:100%;object-fit:contain;" />`
+              : `<div style="padding:20px;text-align:center;" class="muted">Inline preview is available for PDF & image files. Click <strong>Download Resume</strong> above to open ${esc(resObj.original_filename)}.</div>`}
+        </div>
         <pre style="height:460px;overflow:auto;padding:12px;background:var(--surface-alt);border-radius:8px;white-space:pre-wrap;font-size:11.5px;">${esc(resObj.extracted_text)}</pre>
       </div>
     </div>` : ""}`);
 
-  if (resObj && resObj.mime_type === "application/pdf") {
+  if (resObj && (resObj.mime_type === "application/pdf" || (resObj.mime_type || "").startsWith("image/"))) {
     fetch(resObj.preview_url, { headers: { Authorization: `Bearer ${state.token}` } })
-      .then((r) => r.blob())
-      .then((b) => { const f = document.getElementById("pdf-frame"); if (f) f.src = URL.createObjectURL(b); });
+      .then(async (r) => {
+        if (!r.ok) {
+          const err = await r.json().catch(() => ({}));
+          throw new Error(err.detail || `Preview unavailable (${r.status})`);
+        }
+        return r.blob();
+      })
+      .then((b) => {
+        const url = URL.createObjectURL(b);
+        const f = document.getElementById("pdf-frame");
+        const im = document.getElementById("img-frame");
+        if (f) f.src = url;
+        if (im) im.src = url;
+      })
+      .catch((err) => {
+        const box = document.getElementById("resume-preview-box");
+        if (box) box.innerHTML = `<div style="padding:20px;color:var(--danger);font-size:12px;">${esc(err.message)}</div>`;
+      });
   }
   document.getElementById("p-save-hr").onclick = async () => {
     const hodVal = document.getElementById("p-hod").value;
